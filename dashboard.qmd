@@ -1,0 +1,25 @@
+---
+title: "How New Yorkers use Citi Bike"
+format: 
+    dashboard:
+        embed-resources: true
+        scrolling: True
+jupyter: python3
+---
+
+```{python}
+import pandas as pd
+import plotly.express as px
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+df = pd.read_csv("../data/citibike_202510-202610.csv")
+```
+
+# Routes
+
+## Row
+
+```{python}
+#| title: "Route Usage"
+```
