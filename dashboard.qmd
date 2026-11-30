@@ -9,6 +9,47 @@ format:
             - icon: github
               href: https://github.com/hyunderscore/visualization-project-ds-2003-group-10
 jupyter: python3
+include-in-header:
+    text: |
+        <style>
+        /* Keep hidden pages measurable while Plotly draws the charts. */
+        .quarto-dashboard-pages > .tab-content { position: relative; }
+        .quarto-dashboard-pages .tab-content > .dashboard-page:not(.active) {
+          display: grid !important;
+          position: absolute;
+          inset: 0 0 auto;
+          height: 0;
+          overflow: hidden;
+          visibility: hidden;
+          pointer-events: none;
+        }
+        #about .card:not(.cell) { padding: 14px 16px; }
+        /* Plotly uses a 46px fallback when SVG text measurements are unavailable. */
+        .updatemenu-container:has(.updatemenu-header rect[width="46"]) .updatemenu-item-rect { width: 172px; }
+        .updatemenu-container:has(.updatemenu-header rect[width="46"]) .updatemenu-header-arrow {
+          transform: translateX(126px);
+          pointer-events: none;
+        }
+        .updatemenu-container:has(.updatemenu-header rect[width="46"]) .updatemenu-dropdown-button-group {
+          clip-path: none;
+        }
+        .ridership-summary {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+          gap: 14px;
+          margin: 0;
+          padding: 4px 0;
+        }
+        .ridership-summary .ridership-metric { border-left: 3px solid #28626c; padding-left: 12px; }
+        .ridership-summary dt, .ridership-summary dd { margin: 0; line-height: 1.25; }
+        .ridership-summary dt { font-size: .84rem; color: #47616d; }
+        .ridership-summary strong { display: block; font-size: 1.45rem; color: #203943; }
+        .ridership-summary small { color: #47616d; }
+        @media (max-width: 575px) {
+          .ridership-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          #explore-time .card:has(.ridership-summary) { min-height: 210px; }
+        }
+        </style>
 ---
 
 ```{python}
@@ -19,6 +60,7 @@ from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 from IPython.display import HTML, display
+from plotly.offline import get_plotlyjs
 
 daily = pd.read_csv("data/q1_daily.csv", parse_dates=["date"])
 daily["month"] = daily["date"].dt.to_period("M").dt.to_timestamp()
@@ -27,8 +69,8 @@ daily["season"] = daily["date"].dt.month.map(
     lambda month: season_names[(month % 12) // 3]
 )
 
-riders = {"member": ("Members", "#257de0"), "casual": ("Casual riders", "#f47230")}
-all_color = "#4d5b6b"
+riders = {"member": ("Members", "#2469a5"), "casual": ("Casual riders", "#b45324")}
+all_color = "#28626c"
 include_plotly = True
 
 
@@ -37,16 +79,26 @@ def show_chart(fig, interactive=True):
     fig.update_layout(
         template="plotly_white",
         autosize=True,
-        margin=dict(l=55, r=20, t=55, b=50),
-        font=dict(size=13),
+        margin=dict(l=52, r=18, t=58 if interactive else 18, b=50),
+        font=dict(size=12, color="#314752", family="system-ui, sans-serif"),
+        legend=dict(orientation="h", x=0, y=-0.22, yanchor="top", entrywidth=110),
+        hoverlabel=dict(namelength=-1),
     )
-    fig.update_yaxes(rangemode="tozero")
-    display(HTML(fig.to_html(
+    fig.update_xaxes(automargin=True)
+    tick_format = fig.layout.yaxis.tickformat or "~s"
+    fig.update_yaxes(rangemode="tozero", gridcolor="#e6edf0", tickformat=tick_format, automargin=True)
+
+    # Quarto moves the Plotly library output into the document head.
+    if include_plotly:
+        display(HTML(f'<script type="text/javascript">{get_plotlyjs()}</script>'))
+        include_plotly = False
+    chart = fig.to_html(
         full_html=False,
-        include_plotlyjs=include_plotly,
+        include_plotlyjs=False,
         config={"responsive": True, "staticPlot": not interactive, "displayModeBar": False},
-    )))
-    include_plotly = False
+    )
+    # Defer Plotly's generated initializer until the dashboard grid can be measured.
+    display(HTML(chart.replace('<script type="text/javascript">', '<script type="module">', 1)))
 
 
 def trip_filters():
@@ -74,30 +126,40 @@ def select_traces(fig, groups):
         trace.visible = index in first_group
     fig.update_layout(
         annotations=groups[0][2],
-        updatemenus=[dict(buttons=buttons, x=0, y=1.17, xanchor="left", yanchor="top")],
+        updatemenus=[dict(
+            buttons=buttons, x=0, y=1, xanchor="left", yanchor="bottom",
+            pad=dict(b=12), bgcolor="#f3f7f8", bordercolor="#ccdade",
+            font=dict(size=12, color="#203943"),
+        )],
     )
 ```
 
 # About
 
-## Row
+## Row {height=245}
 
-::: {.card title="What this project is about"}
-Citi Bike is a bike share system that sits alongside the subway, buses, PATH trains and walking in one of the densest transit regions in the country. We use its trip records to see when, where and by whom the system gets used, and what those patterns say about how bike share fits into everyday transportation. This dashboard has two parts. This About page gives a quick tour of the data and a few headline findings. The Explore pages let you filter and compare ridership yourself.
+::: {.card}
+**What this project is about**
+
+How does bike share fit into everyday travel? We look at when people ride, which stations and routes they use, and how trips differ between members and casual riders. Open **Explore: Time** to compare ridership across months, days, and seasons.
 :::
 
-::: {.card title="The data"}
-We use the public Citi Bike System Data from citibikenyc.com/system-data. Each row is one completed trip with a ride ID, the bike type, start and end times, the name, ID and coordinates of the start and end stations, and whether the rider was a member or a casual rider. Citi Bike removes staff trips, test stations and trips under sixty seconds. Our extract holds about 1.08 million trips from October 2025 through October 2026 at 115 stations in Jersey City and Hoboken, which Citi Bike publishes as separate files from the main New York City system.
+::: {.card}
+**The data**
+
+Our extract covers about **1.08 million trips** at **115 stations** in Jersey City and Hoboken from October 2025 through October 2026. The source records trip times, origin and destination stations, bike type, and membership status. Citi Bike excludes staff trips, test-station trips, and trips under one minute. [Citi Bike System Data](https://citibikenyc.com/system-data).
 :::
 
-::: {.card title="Our research questions"}
+::: {.card}
+**Our research questions**
+
 1. **Time:** How does ridership change across days, months, and seasons?
 2. **Place:** Which stations and neighborhoods see the most use?
 3. **Riders:** How do members and casual riders use the system differently?
 4. **Routes:** What do popular routes, and the exceptions to them, say about how people get around?
 :::
 
-## Row
+## Row {height=350}
 
 ```{python}
 #| title: "Ridership follows the seasons"
@@ -106,7 +168,8 @@ by_month = daily.groupby(["month", "rider"])["trips"].sum().unstack(fill_value=0
 fig = go.Figure()
 for rider, (label, color) in riders.items():
     fig.add_bar(x=by_month.index, y=by_month[rider], name=label, marker_color=color)
-fig.update_layout(barmode="stack", yaxis_title="Trips", height=310)
+fig.update_layout(barmode="stack", yaxis_title="Trips", height=280)
+fig.update_xaxes(tickformat="%b %y", nticks=6)
 show_chart(fig, interactive=False)
 ```
 
@@ -121,7 +184,7 @@ fig = go.Figure(go.Bar(
     y=weekday_average,
     marker_color=[all_color] * 5 + ["#c9ced6"] * 2,
 ))
-fig.update_layout(yaxis_title="Average trips per day", height=310)
+fig.update_layout(yaxis_title="Average trips per day", height=280)
 show_chart(fig, interactive=False)
 ```
 
@@ -133,19 +196,45 @@ fig = go.Figure(go.Scatter(
     x=casual_share.index, y=casual_share, mode="lines+markers",
     line=dict(color=riders["casual"][1]),
 ))
-fig.update_layout(yaxis_title="Casual share of trips", yaxis_tickformat=".0%", height=310)
+fig.update_layout(yaxis_title="Casual share of trips", yaxis_tickformat=".0%", height=280)
+fig.update_xaxes(tickformat="%b %y", nticks=6)
 show_chart(fig, interactive=False)
 ```
 
-## Row
+## Row {height=100}
 
-::: {.card title="Key takeaways"}
+::: {.card}
+**Key takeaways**
+
 Citi Bike recorded more than four times as many trips in the busiest month as in the quietest month. Weekdays averaged more trips than weekends, and casual riders made up a larger share of trips in warmer months.
 :::
 
-# Explore: Time {orientation="columns"}
+# Explore: Time
 
-## Column
+## Row {height=165}
+
+```{python}
+#| title: "Ridership at a glance · All trips"
+#| echo: false
+monthly_total = by_month.sum(axis=1)
+peak_month = monthly_total.idxmax()
+low_month = monthly_total.idxmin()
+october_growth = monthly_total.loc["2026-10-01"] / monthly_total.loc["2025-10-01"] - 1
+summary = [
+    ("Busiest month", f"{monthly_total.max():,}", f"trips in {peak_month:%b %Y}"),
+    ("Quietest month", f"{monthly_total.min():,}", f"trips in {low_month:%b %Y}"),
+    ("Peak versus low", f"{monthly_total.max() / monthly_total.min():.1f}×", "as many trips"),
+    ("October year over year", f"{october_growth:+.1%}", "2025 to 2026"),
+]
+tiles = "".join(
+    f'<div class="ridership-metric"><dt>{label}</dt>'
+    f'<dd><strong>{value}</strong><small>{detail}</small></dd></div>'
+    for label, value, detail in summary
+)
+display(HTML(f'<dl class="ridership-summary">{tiles}</dl>'))
+```
+
+## Row {height=390}
 
 ```{python}
 #| title: "Which months are busiest? Trips per month"
@@ -163,13 +252,17 @@ for label, rows, color in trip_filters():
         for month, note in [(counts.idxmax(), "Peak"), (counts.idxmin(), "Low")]
     ]
     groups.append((label, [len(fig.data) - 1], annotations))
-fig.update_layout(height=370, yaxis_title="Trips", xaxis_tickformat="%b %Y")
+fig.update_layout(height=325, yaxis_title="Trips")
+fig.update_xaxes(tickformat="%b %y", nticks=7)
 select_traces(fig, groups)
 show_chart(fig)
 ```
 
+## Row {height=415}
+
 ```{python}
-#| title: "How does ridership move day to day?"
+#| title: "Daily trips and 7-day average"
+#| width: 60%
 #| echo: false
 fig = go.Figure()
 groups = []
@@ -182,15 +275,15 @@ for label, rows, color in trip_filters():
     fig.add_scatter(x=rolling.index, y=rolling, mode="lines", name="7-day average",
                     line=dict(color=color, width=2.5))
     groups.append((label, [start, start + 1], []))
-fig.update_layout(height=390, yaxis_title="Trips per day", xaxis_rangeslider_visible=True)
+fig.update_layout(height=345, yaxis_title="Trips per day")
+fig.update_xaxes(tickformat="%b %y", nticks=7, rangeslider=dict(visible=True, thickness=0.12))
 select_traces(fig, groups)
 show_chart(fig)
 ```
 
-## Column
-
 ```{python}
-#| title: "How do seasons compare? Average daily trips by rider type"
+#| title: "Average daily trips by season"
+#| width: 40%
 #| echo: false
 fig = go.Figure()
 groups = []
@@ -204,35 +297,19 @@ for bike, label in [(None, "All bikes"), ("classic_bike", "Classic"), ("electric
         fig.add_bar(x=season_names, y=averages[rider].reindex(season_names),
                     name=rider_label, marker_color=color)
     groups.append((label, [start, start + 1], []))
-fig.update_layout(height=370, barmode="group", yaxis_title="Average trips per day")
+fig.update_layout(height=345, barmode="group", yaxis_title="Trips per day")
 select_traces(fig, groups)
 show_chart(fig)
 ```
 
-::: {.card title="Ridership at a glance"}
 ```{python}
-#| echo: false
 #| output: asis
-from IPython.display import Markdown
-
-monthly_total = by_month.sum(axis=1)
-peak_month = monthly_total.idxmax()
-low_month = monthly_total.idxmin()
-october_growth = monthly_total.loc["2026-10-01"] / monthly_total.loc["2025-10-01"] - 1
-display(Markdown(
-    f"- **Busiest month:** {peak_month:%B %Y} ({monthly_total.max():,} trips)\n"
-    f"- **Quietest month:** {low_month:%B %Y} ({monthly_total.min():,} trips)\n"
-    f"- **Peak versus low:** {monthly_total.max() / monthly_total.min():.1f}×\n"
-    f"- **October 2026 versus October 2025:** {october_growth:+.1%}"
-))
-```
-:::
-
-```{python}
-#| title: "How does monthly ridership relate to temperature?"
 #| echo: false
 weather_path = Path("data/weather_monthly.csv")
 if weather_path.exists():
+    from IPython.display import Markdown
+
+    display(Markdown("## Row {height=410}"))
     weather = pd.read_csv(weather_path, parse_dates=["month"])
     weather["month"] = weather["month"].dt.to_period("M").dt.to_timestamp()
     fig = go.Figure()
@@ -251,7 +328,10 @@ if weather_path.exists():
         groups.append((label, [len(fig.data) - 1], [
             dict(x=1, y=1, xref="paper", yref="paper", text=note, showarrow=False, xanchor="right", yanchor="bottom"),
         ]))
-    fig.update_layout(height=370, xaxis_title="Average monthly temperature (°F)", yaxis_title="Trips")
+    fig.update_layout(
+        height=360, title_text="Monthly trips and temperature",
+        xaxis_title="Average monthly temperature (°F)", yaxis_title="Trips",
+    )
     select_traces(fig, groups)
     show_chart(fig)
 ```
