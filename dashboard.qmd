@@ -1,472 +1,395 @@
 ---
 title: "How Riders Use Citi Bike"
 format:
-    dashboard:
-        embed-resources: true
-        scrolling: true
-        theme: flatly
-        nav-buttons:
-            - icon: github
-              href: https://github.com/hyunderscore/visualization-project-ds-2003-group-10
+  dashboard:
+    scrolling: true
+    embed-resources: true
+    theme: flatly
 jupyter: python3
-include-in-header:
-    text: |
-        <style>
-        /* Keep hidden pages measurable while Plotly draws the charts. */
-        .quarto-dashboard-pages > .tab-content { position: relative; }
-        .quarto-dashboard-pages .tab-content > .dashboard-page:not(.active) {
-          display: grid !important;
-          position: absolute;
-          inset: 0 0 auto;
-          height: 0;
-          overflow: hidden;
-          visibility: hidden;
-          pointer-events: none;
-        }
-        #about .card:not(.cell) { padding: 14px 16px; }
-        /* Plotly uses a 46px fallback when SVG text measurements are unavailable. */
-        .updatemenu-container:has(.updatemenu-header rect[width="46"]) .updatemenu-item-rect { width: 172px; }
-        .updatemenu-container:has(.updatemenu-header rect[width="46"]) .updatemenu-header-arrow {
-          transform: translateX(126px);
-          pointer-events: none;
-        }
-        .updatemenu-container:has(.updatemenu-header rect[width="46"]) .updatemenu-dropdown-button-group {
-          clip-path: none;
-        }
-        .ridership-summary {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
-          gap: 14px;
-          margin: 0;
-          padding: 4px 0;
-        }
-        .ridership-summary .ridership-metric { border-left: 3px solid #28626c; padding-left: 12px; }
-        .ridership-summary dt, .ridership-summary dd { margin: 0; line-height: 1.25; }
-        .ridership-summary dt { font-size: .84rem; color: #47616d; }
-        .ridership-summary strong { display: block; font-size: 1.45rem; color: #203943; }
-        .ridership-summary small { color: #47616d; }
-        @media (max-width: 575px) {
-          .ridership-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-          #explore-time .card:has(.ridership-summary) { min-height: 210px; }
-        }
-        </style>
+execute:
+  echo: false
 ---
 
 ```{python}
-#| echo: false
 #| output: false
-from pathlib import Path
+from html import escape
 
+import altair as alt
 import pandas as pd
-import plotly.graph_objects as go
+import vl_convert
 from IPython.display import HTML, display
-from plotly.offline import get_plotlyjs
 
 daily = pd.read_csv("data/q1_daily.csv", parse_dates=["date"])
+weather = pd.read_csv("data/weather_monthly.csv", parse_dates=["month"])
 daily["month"] = daily["date"].dt.to_period("M").dt.to_timestamp()
-season_names = ["Winter", "Spring", "Summer", "Fall"]
-daily["season"] = daily["date"].dt.month.map(
-    lambda month: season_names[(month % 12) // 3]
+daily["year"] = daily["date"].dt.year
+latest_year = int(daily["year"].max())
+seasons = ["Winter", "Spring", "Summer", "Fall"]
+
+# Include days with zero trips when averaging a rider and bike combination.
+daily = (
+    daily.set_index(["date", "rider", "bike"])["trips"]
+    .reindex(pd.MultiIndex.from_product(
+        [sorted(daily["date"].unique()), sorted(daily["rider"].unique()), sorted(daily["bike"].unique())],
+        names=["date", "rider", "bike"],
+    ), fill_value=0)
+    .reset_index()
 )
+daily["month"] = daily["date"].dt.to_period("M").dt.to_timestamp()
+daily["year"] = daily["date"].dt.year
+daily["season"] = daily["date"].dt.month.map(lambda m: seasons[(m % 12) // 3])
+monthly = daily.groupby(["month", "year", "rider", "bike"], as_index=False)["trips"].sum()
+monthly = monthly.merge(weather, on="month", validate="many_to_one")
 
-riders = {"member": ("Members", "#2469a5"), "casual": ("Casual riders", "#b45324")}
-all_color = "#28626c"
-include_plotly = True
-
-
-def show_chart(fig, interactive=True):
-    global include_plotly
-    fig.update_layout(
-        template="plotly_white",
-        autosize=True,
-        margin=dict(l=52, r=18, t=58 if interactive else 18, b=50),
-        font=dict(size=12, color="#314752", family="system-ui, sans-serif"),
-        legend=dict(orientation="h", x=0, y=-0.22, yanchor="top", entrywidth=110),
-        hoverlabel=dict(namelength=-1),
-    )
-    fig.update_xaxes(automargin=True)
-    tick_format = fig.layout.yaxis.tickformat or "~s"
-    fig.update_yaxes(rangemode="tozero", gridcolor="#e6edf0", tickformat=tick_format, automargin=True)
-
-    # Quarto moves the Plotly library output into the document head.
-    if include_plotly:
-        display(HTML(f'<script type="text/javascript">{get_plotlyjs()}</script>'))
-        include_plotly = False
-    chart = fig.to_html(
-        full_html=False,
-        include_plotlyjs=False,
-        config={"responsive": True, "staticPlot": not interactive, "displayModeBar": False},
-    )
-    # Defer Plotly's generated initializer until the dashboard grid can be measured.
-    display(HTML(chart.replace('<script type="text/javascript">', '<script type="module">', 1)))
-
-
-def trip_filters():
-    for rider, rider_label in [(None, "All riders"), ("member", "Members"), ("casual", "Casual riders")]:
-        for bike, bike_label in [(None, "All bikes"), ("classic_bike", "Classic"), ("electric_bike", "Electric")]:
-            rows = daily
-            if rider is not None:
-                rows = rows[rows["rider"] == rider]
-            if bike is not None:
-                rows = rows[rows["bike"] == bike]
-            color = riders[rider][1] if rider is not None else all_color
-            yield f"{rider_label} · {bike_label}", rows, color
-
-
-def select_traces(fig, groups):
-    buttons = []
-    for label, trace_indices, annotations in groups:
-        visible = [index in trace_indices for index in range(len(fig.data))]
-        buttons.append(dict(
-            label=label, method="update",
-            args=[{"visible": visible}, {"annotations": annotations, "yaxis.autorange": True}],
-        ))
-    first_group = groups[0][1]
-    for index, trace in enumerate(fig.data):
-        trace.visible = index in first_group
-    fig.update_layout(
-        annotations=groups[0][2],
-        updatemenus=[dict(
-            buttons=buttons, x=0, y=1, xanchor="left", yanchor="bottom",
-            pad=dict(b=12), bgcolor="#f3f7f8", bordercolor="#ccdade",
-            font=dict(size=12, color="#203943"),
-        )],
-    )
+teal = "#24606d"
+blue = "#2469a5"
+orange = "#ab4b20"
+muted = "#9cabb6"
+alt.data_transformers.disable_max_rows()
 ```
 
 # About
 
-## Row {height=245}
+## Row {height=145}
 
 ::: {.card}
-**What this project is about**
 
-How does bike share fit into everyday travel? We look at when people ride, which stations and routes they use, and how trips differ between members and casual riders. Open **Explore: Time** to compare ridership across months, days, and seasons.
+This dashboard uses public [Citi Bike trip data](https://citibikenyc.com/system-data) for Jersey City and Hoboken and [historical weather from Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api). **Explore: Time** compares trips over time, from January 2022 through October 2026. The latest year is partial. February 23, 2026 has no trip records and is omitted from daily averages.
+
 :::
 
-::: {.card}
-**The data**
-
-Our extract covers about **1.08 million trips** at **115 stations** in Jersey City and Hoboken from October 2025 through October 2026. The source records trip times, origin and destination stations, bike type, and membership status. Citi Bike excludes staff trips, test-station trips, and trips under one minute. [Citi Bike System Data](https://citibikenyc.com/system-data).
-:::
-
-::: {.card}
-**Our research questions**
-
-1. **Time:** How does ridership change across days, months, and seasons?
-2. **Place:** Which stations and neighborhoods see the most use?
-3. **Riders:** How do members and casual riders use the system differently?
-4. **Routes:** What do popular routes, and the exceptions to them, say about how people get around?
-:::
-
-## Row {height=350}
+## Row {height=330}
 
 ```{python}
-#| title: "Ridership follows the seasons"
-#| echo: false
-by_month = daily.groupby(["month", "rider"])["trips"].sum().unstack(fill_value=0)
-fig = go.Figure()
-for rider, (label, color) in riders.items():
-    fig.add_bar(x=by_month.index, y=by_month[rider], name=label, marker_color=color)
-fig.update_layout(barmode="stack", yaxis_title="Trips", height=280)
-fig.update_xaxes(tickformat="%b %y", nticks=6)
-show_chart(fig, interactive=False)
+#| title: "Average daily trips by day of week"
+def show_weekday_summary():
+    order = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    by_day = daily.groupby("date", as_index=False)["trips"].sum()
+    by_day["weekday"] = by_day["date"].dt.day_name().str[:3]
+    means = by_day.groupby("weekday", as_index=False)["trips"].mean()
+    chart = alt.Chart(means).mark_bar(color=teal).encode(
+        x=alt.X("weekday:N", sort=order, title="Day of week", axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("trips:Q", title="Average trips per day", axis=alt.Axis(format="~s")),
+    ).properties(width=680, height=215)
+    svg = vl_convert.vegalite_to_svg(chart.to_dict())
+    display(HTML('<div style="max-width:760px;margin:auto;overflow:auto">' + svg + '</div>'))
+
+
+show_weekday_summary()
 ```
-
-```{python}
-#| title: "Weekdays and weekends"
-#| echo: false
-day_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-by_day = daily.groupby("date")["trips"].sum()
-weekday_average = by_day.groupby(by_day.index.day_name()).mean().reindex(day_order)
-fig = go.Figure(go.Bar(
-    x=[day[:3] for day in day_order],
-    y=weekday_average,
-    marker_color=[all_color] * 5 + ["#c9ced6"] * 2,
-))
-fig.update_layout(yaxis_title="Average trips per day", height=280)
-show_chart(fig, interactive=False)
-```
-
-```{python}
-#| title: "Casual riders make up a larger share in warm months"
-#| echo: false
-casual_share = by_month["casual"] / by_month.sum(axis=1)
-fig = go.Figure(go.Scatter(
-    x=casual_share.index, y=casual_share, mode="lines+markers",
-    line=dict(color=riders["casual"][1]),
-))
-fig.update_layout(yaxis_title="Casual share of trips", yaxis_tickformat=".0%", height=280)
-fig.update_xaxes(tickformat="%b %y", nticks=6)
-show_chart(fig, interactive=False)
-```
-
-## Row {height=100}
-
-::: {.card}
-**Key takeaways**
-
-Citi Bike recorded more than four times as many trips in the busiest month as in the quietest month. Weekdays averaged more trips than weekends, and casual riders made up a larger share of trips in warmer months.
-:::
 
 # Explore: Time
 
-## Row {height=165}
+## Row {height=125}
 
-```{python}
-#| title: "Ridership at a glance · All trips"
-#| echo: false
-monthly_total = by_month.sum(axis=1)
-peak_month = monthly_total.idxmax()
-low_month = monthly_total.idxmin()
-october_growth = monthly_total.loc["2026-10-01"] / monthly_total.loc["2025-10-01"] - 1
-summary = [
-    ("Busiest month", f"{monthly_total.max():,}", f"trips in {peak_month:%b %Y}"),
-    ("Quietest month", f"{monthly_total.min():,}", f"trips in {low_month:%b %Y}"),
-    ("Peak versus low", f"{monthly_total.max() / monthly_total.min():.1f}×", "as many trips"),
-    ("October year over year", f"{october_growth:+.1%}", "2025 to 2026"),
-]
-tiles = "".join(
-    f'<div class="ridership-metric"><dt>{label}</dt>'
-    f'<dd><strong>{value}</strong><small>{detail}</small></dd></div>'
-    for label, value, detail in summary
-)
-display(HTML(f'<dl class="ridership-summary">{tiles}</dl>'))
-```
+::: {.card}
 
-## Row {height=390}
+**Q1. How does Citi Bike ridership change over time?** Click a year to see its months. Drag across the monthly chart to focus the linked views. Double-click the monthly chart to clear the brush, or the yearly chart to show all years.
 
-```{python}
-#| title: "Which months are busiest? Trips per month"
-#| echo: false
-fig = go.Figure()
-groups = []
-for label, rows, color in trip_filters():
-    counts = rows.groupby("month")["trips"].sum()
-    fig.add_bar(
-        x=counts.index, y=counts, marker_color=color,
-        hovertemplate="%{x|%b %Y}: %{y:,} trips<extra></extra>",
-    )
-    annotations = [
-        dict(x=month, y=counts.loc[month], text=note, showarrow=True, ay=-26)
-        for month, note in [(counts.idxmax(), "Peak"), (counts.idxmin(), "Low")]
-    ]
-    groups.append((label, [len(fig.data) - 1], annotations))
-fig.update_layout(height=325, yaxis_title="Trips")
-fig.update_xaxes(tickformat="%b %y", nticks=7)
-select_traces(fig, groups)
-show_chart(fig)
-```
-
-## Row {height=415}
-
-```{python}
-#| title: "Daily trips and 7-day average"
-#| width: 60%
-#| echo: false
-fig = go.Figure()
-groups = []
-for label, rows, color in trip_filters():
-    counts = rows.groupby("date")["trips"].sum()
-    rolling = counts.rolling(7, center=True, min_periods=1).mean()
-    start = len(fig.data)
-    fig.add_scatter(x=counts.index, y=counts, mode="markers", name="Daily trips",
-                    marker=dict(color="#a4afbd", size=4))
-    fig.add_scatter(x=rolling.index, y=rolling, mode="lines", name="7-day average",
-                    line=dict(color=color, width=2.5))
-    groups.append((label, [start, start + 1], []))
-fig.update_layout(height=345, yaxis_title="Trips per day")
-fig.update_xaxes(tickformat="%b %y", nticks=7, rangeslider=dict(visible=True, thickness=0.12))
-select_traces(fig, groups)
-show_chart(fig)
-```
-
-```{python}
-#| title: "Average daily trips by season"
-#| width: 40%
-#| echo: false
-fig = go.Figure()
-groups = []
-days_per_season = daily.groupby("season")["date"].nunique()
-for bike, label in [(None, "All bikes"), ("classic_bike", "Classic"), ("electric_bike", "Electric")]:
-    rows = daily if bike is None else daily[daily["bike"] == bike]
-    totals = rows.groupby(["season", "rider"])["trips"].sum().unstack(fill_value=0)
-    averages = totals.reindex(season_names).div(days_per_season, axis=0)
-    start = len(fig.data)
-    for rider, (rider_label, color) in riders.items():
-        fig.add_bar(x=season_names, y=averages[rider].reindex(season_names),
-                    name=rider_label, marker_color=color)
-    groups.append((label, [start, start + 1], []))
-fig.update_layout(height=345, barmode="group", yaxis_title="Trips per day")
-select_traces(fig, groups)
-show_chart(fig)
-```
-
-```{python}
-#| output: asis
-#| echo: false
-weather_path = Path("data/weather_monthly.csv")
-if weather_path.exists():
-    from IPython.display import Markdown
-
-    display(Markdown("## Row {height=410}"))
-    weather = pd.read_csv(weather_path, parse_dates=["month"])
-    weather["month"] = weather["month"].dt.to_period("M").dt.to_timestamp()
-    fig = go.Figure()
-    groups = []
-    for label, rows, color in trip_filters():
-        counts = rows.groupby("month", as_index=False)["trips"].sum()
-        matched = counts.merge(weather, on="month").dropna(subset=["temp_f"])
-        correlation = matched["temp_f"].corr(matched["trips"]) if len(matched) >= 3 else float("nan")
-        fig.add_scatter(
-            x=matched["temp_f"], y=matched["trips"], mode="markers",
-            marker=dict(color=color, size=9),
-            text=matched["month"].dt.strftime("%b %Y"),
-            hovertemplate="%{text}: %{x:.1f} °F, %{y:,} trips<extra></extra>",
-        )
-        note = f"Correlation r = {correlation:.2f}" if pd.notna(correlation) else "Insufficient data for correlation"
-        groups.append((label, [len(fig.data) - 1], [
-            dict(x=1, y=1, xref="paper", yref="paper", text=note, showarrow=False, xanchor="right", yanchor="bottom"),
-        ]))
-    fig.update_layout(
-        height=360, title_text="Monthly trips and temperature",
-        xaxis_title="Average monthly temperature (°F)", yaxis_title="Trips",
-    )
-    select_traces(fig, groups)
-    show_chart(fig)
-```
-
-# Explore: Riders {orientation="columns"}
-
-## Column {width=20%}
-
-::: {.card title="Filters"}
-```{=html}
-<div class="px-3 pb-2">
-  <b>Season</b>
-  <select id="r-season" class="form-select form-select-sm mb-2">
-    <option>All year</option><option>Winter</option><option>Spring</option><option>Summer</option><option>Fall</option>
-  </select>
-  <b>Days</b>
-  <div class="btn-group-vertical w-100 mb-2">
-    <button class="btn btn-outline-secondary btn-sm" data-days="127">All days</button>
-    <button class="btn btn-outline-secondary btn-sm" data-days="31">Weekdays</button>
-    <button class="btn btn-outline-secondary btn-sm" data-days="96">Weekends</button>
-  </div>
-  <label><input type="checkbox" id="r-percent"> Show % of each group's week</label>
-  <div id="r-summary" class="mt-2"></div>
-</div>
-<script type="module">
-const data = JSON.parse(document.getElementById("r-data").textContent);
-const $ = (id) => document.getElementById(id);
-const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const names = ["Members", "Casual riders"], colors = ["#2469a5", "#b45324"];
-const config = { responsive: true, displayModeBar: false };
-let picked = 127; // one bit per day, so 127 means all seven
-
-function draw() {
-  const season = $("r-season").value, percent = $("r-percent").checked;
-  const stats = data[season].picks[picked];
-
-  const bars = data[season].week.map((values, r) => {
-    const total = values.reduce((a, b) => a + b);
-    return { type: "bar", name: names[r], x: days, y: percent ? values.map((v) => v / total) : values,
-      marker: { color: colors[r], opacity: days.map((_, d) => (picked >> d & 1 ? 1 : 0.25)) },
-      hovertemplate: percent ? "%{x}: %{y:.1%}" : "%{x}: %{y:,.0f} trips per day" };
-  });
-  Plotly.react("r-week", bars, { height: 390, margin: { t: 10, r: 10 }, legend: { orientation: "h", entrywidth: 120 },
-    xaxis: { fixedrange: true }, yaxis: { fixedrange: true, tickformat: percent ? ".0%" : ",",
-    title: { text: percent ? "Share of each group's week" : "Average trips per day" } } }, config);
-
-  const boxes = ["duration", "distance"].flatMap((m, i) => names.map((name, r) => {
-    const [low, q1, median, q3, high] = stats[m][r].map((v) => [v]);
-    const place = { name, x: [name.split(" ")[0]], xaxis: i ? "x2" : "x", yaxis: i ? "y2" : "y" };
-    const text = ["5th percentile", "25th percentile", "Median", "75th percentile", "95th percentile"]
-      .map((label, k) => `${label}: ${stats[m][r][k].toFixed(2)}`).reverse().join("<br>");
-    // The box draws the shape; an invisible point carries a clearly labelled hover.
-    return [{ ...place, type: "box", lowerfence: low, q1, median, q3, upperfence: high,
-        marker: { color: colors[r] }, hoverinfo: "skip" },
-      { ...place, type: "scatter", y: median, marker: { color: colors[r], opacity: 0 },
-        hovertemplate: `${text}<extra>${name}</extra>` }];
-  })).flat();
-  Plotly.react("r-boxes", boxes, { height: 390, hovermode: "closest", hoverdistance: 100, showlegend: false, margin: { t: 10, r: 10, l: 40 },
-    grid: { rows: 1, columns: 2, pattern: "independent" },
-    xaxis: { title: { text: "Duration (min)" } }, xaxis2: { title: { text: "Distance (mi)" } },
-    yaxis: { rangemode: "tozero" }, yaxis2: { rangemode: "tozero" } }, config);
-
-  const line = (label, m, unit) => `<div>${label}</div>` + names.map((name, r) =>
-    `<div style="color:${colors[r]}">${name}: ${stats[m][r][2].toFixed(m === "duration" ? 1 : 2)} ${unit}</div>`).join("");
-  $("r-summary").innerHTML = `<div>Casual share of trips: <b>${stats.share}%</b></div>` +
-    line("Median duration", "duration", "min") + line("Median distance", "distance", "mi");
-  document.querySelectorAll("[data-days]").forEach((b) => b.classList.toggle("active", +b.dataset.days === picked));
-}
-
-$("r-season").onchange = $("r-percent").onchange = draw;
-document.querySelectorAll("[data-days]").forEach((b) => (b.onclick = () => { picked = +b.dataset.days; draw(); }));
-draw();
-// From "all days", a click picks one day. Later clicks add or remove days.
-$("r-week").on("plotly_click", (e) => {
-  const bit = 1 << days.indexOf(e.points[0].x);
-  picked = (picked === 127 ? bit : picked ^ bit) || 127;
-  setTimeout(draw);
-});
-</script>
-```
 :::
 
-## Column {width=40%}
+## Row {height=1310}
 
 ```{python}
-#| title: "How do members and casual riders differ across the week?"
-#| echo: false
-display(HTML('<b>Click days to compare trip length and distance.</b><div id="r-week" style="height:390px"></div>'))
+#| title: "Ridership over time"
+def show_q1():
+    rider_choice = alt.param(
+        name="rider_filter", value="all",
+        bind=alt.binding_select(options=["all", "member", "casual"], labels=["All riders", "Members", "Casual"], name="Rider "),
+    )
+    bike_types = sorted(daily["bike"].unique())
+    bike_choice = alt.param(
+        name="bike_filter", value="all",
+        bind=alt.binding_select(
+            options=["all", *bike_types],
+            labels=["All bikes", *[item.replace("_bike", "").replace("_", " ").title() for item in bike_types]],
+            name="Bike ",
+        ),
+    )
+    year_pick = alt.selection_point(name="selected_year", fields=["year"], on="click", clear="dblclick", toggle=False)
+    # Vega adds the _0 suffix to the named annual layer in this concatenation.
+    month_brush = alt.selection_interval(
+        name="selected_months", encodings=["x"],
+        clear="dblclick, @annual_pick_0_marks:click",
+        mark=alt.BrushConfig(fill="#83b8bd", fillOpacity=0.18, stroke=teal),
+    )
+    filters = (
+        ((rider_choice == "all") | (alt.datum.rider == rider_choice))
+        & ((bike_choice == "all") | (alt.datum.bike == bike_choice))
+    )
+    monthly_rows = alt.Chart(monthly).transform_filter(filters)
+    annual = (
+        monthly_rows.transform_aggregate(total="sum(trips)", groupby=["year"])
+        .transform_window(previous="lag(total)", sort=[alt.SortField("year")])
+        .transform_calculate(
+            change=f"datum.year < {latest_year} && isValid(datum.previous) ? datum.total - datum.previous : null",
+            coverage=f'datum.year == {latest_year} ? "Jan–Oct only" : "Full year"',
+        )
+        .transform_calculate(abs_change="isValid(datum.change) ? abs(datum.change) : null")
+        .transform_joinaggregate(biggest="max(abs_change)")
+    )
+    annual_x = alt.X("year:O", title="Year", axis=alt.Axis(labelAngle=0))
+    annual_y = alt.Y("total:Q", title="Trips", axis=alt.Axis(format="~s"))
+    annual_line = annual.transform_filter(alt.datum.year < latest_year).mark_line(color=muted).encode(
+        x=annual_x, y=annual_y,
+    )
+    annual_points = annual.mark_point(filled=True, size=145, cursor="pointer", strokeWidth=2).encode(
+        x=annual_x, y=annual_y,
+        color=alt.condition("datum.abs_change > 0 && datum.abs_change == datum.biggest", alt.value(blue), alt.value(teal)),
+        shape=alt.condition(alt.datum.year == latest_year, alt.value("diamond"), alt.value("circle")),
+        opacity=alt.condition(year_pick, alt.value(1), alt.value(0.35)),
+        tooltip=[
+            alt.Tooltip("year:O", title="Year"),
+            alt.Tooltip("total:Q", title="Trips", format=",d"),
+            alt.Tooltip("coverage:N", title="Coverage"),
+            alt.Tooltip("change:Q", title="Change from prior full year", format="+,d"),
+        ],
+    ).properties(name="annual_pick").add_params(year_pick)
+    annual_brushed = (
+        monthly_rows.transform_filter(year_pick).transform_filter(month_brush)
+        .transform_aggregate(total="sum(trips)", groupby=["year"])
+        .mark_point(shape="square", size=112, stroke=orange, strokeWidth=2.5)
+        .encode(
+            x=annual_x, y=annual_y,
+            opacity=alt.condition("length(data('selected_months_store')) > 0", alt.value(1), alt.value(0)),
+            tooltip=[alt.Tooltip("year:O", title="Year"), alt.Tooltip("total:Q", title="Trips in brushed months", format=",d")],
+        )
+    )
+    yearly_chart = alt.layer(annual_line, annual_brushed, annual_points).properties(
+        width="container", height=180,
+        title=alt.Title(
+            "Trips by year",
+            subtitle=["Blue marks the largest full-year change. The diamond is Jan–Oct 2026.", "Orange squares show trips in the selected months."],
+        ),
+    )
+
+    by_month = monthly_rows.transform_filter(year_pick).transform_aggregate(
+        total="sum(trips)", temperature="max(temp_f)", groupby=["month"],
+    )
+    month_axis = alt.X("month:T", title="Month", axis=alt.Axis(format="%b %Y", tickCount=7, labelOverlap=True))
+    monthly_bars = by_month.transform_joinaggregate(
+        peak="max(total)", low="min(total)",
+    ).mark_bar(size=11).encode(
+        color=alt.condition("datum.total == datum.peak || datum.total == datum.low", alt.value(blue), alt.value(teal)),
+        x=month_axis, y=alt.Y("total:Q", title="Monthly trips", axis=alt.Axis(format="~s")),
+        tooltip=[alt.Tooltip("month:T", title="Month", format="%B %Y"), alt.Tooltip("total:Q", title="Trips", format=",d")],
+    ).add_params(month_brush)
+    temp_points = by_month.mark_point(color=orange, filled=True, size=65).encode(
+        x=month_axis,
+        y=alt.Y("temperature:Q", title="Average temperature (°F)", scale=alt.Scale(zero=False), axis=alt.Axis(orient="right", titleColor=orange, labelColor=orange)),
+        tooltip=[alt.Tooltip("month:T", title="Month", format="%B %Y"), alt.Tooltip("temperature:Q", title="Average temperature (°F)", format=".1f")],
+    )
+    monthly_chart = alt.layer(monthly_bars, temp_points).resolve_scale(y="independent").properties(
+        width="container", height=208,
+        title=alt.Title("Monthly trips and temperature", subtitle="Blue bars mark the highest and lowest totals. Orange dots show temperature. Drag to select months."),
+    )
+
+    correlation = (
+        by_month.transform_filter(month_brush)
+        .transform_regression("temperature", "total", params=True)
+        .transform_calculate(
+            note='isValid(datum.rSquared) ? "Trips and temperature · Pearson r = " + format((datum.coef[1] < 0 ? -1 : 1) * sqrt(datum.rSquared), ".2f") : "Select at least two months with different temperatures to calculate correlation."',
+        )
+        .mark_text(align="left", baseline="middle", color="#47616d", fontSize=12)
+        .encode(x=alt.value(0), y=alt.value(10), text="note:N")
+        .properties(width="container", height=20)
+    )
+
+    daily_counts = (
+        alt.Chart(daily).transform_filter(filters).transform_filter(year_pick)
+        .transform_aggregate(total="sum(trips)", groupby=["date", "month"])
+        .transform_window(average="mean(total)", frame=[-3, 3], sort=[alt.SortField("date")])
+        .transform_filter(month_brush)
+    )
+    date_axis = alt.X("date:T", title="Date", axis=alt.Axis(format="%b %Y", tickCount=7, labelOverlap=True))
+    trips_axis = alt.Y("total:Q", title="Trips per day", axis=alt.Axis(format="~s"))
+    dots = daily_counts.mark_point(color=muted, filled=True, opacity=0.35, size=12).encode(x=date_axis, y=trips_axis)
+    trend = daily_counts.mark_line(color=teal, strokeWidth=2).encode(
+        x=date_axis, y=alt.Y("average:Q", title="Trips per day"),
+        tooltip=[
+            alt.Tooltip("date:T", title="Date", format="%b %d, %Y"),
+            alt.Tooltip("total:Q", title="Daily trips", format=",d"),
+            alt.Tooltip("average:Q", title="7-day average", format=",.0f"),
+        ],
+    )
+    daily_chart = alt.layer(dots, trend).properties(width="container", height=175, title="Daily trips and 7-day average")
+
+    seasonal = (
+        alt.Chart(daily).transform_filter(filters).transform_filter(year_pick).transform_filter(month_brush)
+        .transform_aggregate(total="sum(trips)", groupby=["date", "season", "rider"])
+        .transform_aggregate(average="mean(total)", groupby=["season", "rider"])
+        .mark_bar()
+        .encode(
+            x=alt.X("season:N", sort=seasons, title="Season", axis=alt.Axis(labelAngle=0)),
+            xOffset=alt.XOffset("rider:N", sort=["member", "casual"]),
+            y=alt.Y("average:Q", title="Trips per day", axis=alt.Axis(format="~s")),
+            color=alt.Color("rider:N", title="Rider", scale=alt.Scale(domain=["member", "casual"], range=[blue, orange])),
+            tooltip=[
+                alt.Tooltip("season:N", title="Season"), alt.Tooltip("rider:N", title="Rider"),
+                alt.Tooltip("average:Q", title="Average daily trips", format=",.0f"),
+            ],
+        )
+        .properties(width="container", height=175, title="Average daily trips by season")
+    )
+    chart = (
+        alt.vconcat(yearly_chart, monthly_chart, correlation, daily_chart, seasonal, spacing=20)
+        .add_params(rider_choice, bike_choice)
+        .resolve_scale(x="independent", y="independent", color="independent")
+        .configure_view(stroke=None)
+        .configure_title(anchor="start", fontSize=16, color="#203943", subtitleColor="#47616d", offset=12)
+        .configure_axis(gridColor="#e6edf0", labelColor="#314752", titleColor="#314752")
+    )
+
+    # Bundle Vega in the local preview. The iframe keeps its styles separate from Quarto.
+    document = chart.to_html(inline=True, embed_options={"actions": False, "renderer": "svg"})
+    controls = """
+    <style>
+      body { margin: 0; font: 13px system-ui, sans-serif; }
+      #vis.vega-embed { display: flex; flex-direction: column-reverse; width: 100%; }
+      #vis .vega-bindings { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 5px 12px; }
+      #vis .vega-bind { display: flex; align-items: center; gap: 5px; }
+      #vis select { font: inherit; padding: 4px 6px; }
+    </style>
+    """
+    document = document.replace("</head>", controls + "</head>", 1)
+    display(HTML(
+        f'<iframe title="Interactive Citi Bike ridership charts" srcdoc="{escape(document, quote=True)}" '
+        'style="width:100%;height:1240px;border:0" loading="lazy"></iframe>'
+    ))
+
+
+show_q1()
 ```
 
-## Column {width=40%}
+# Explore: Riders
+
+## Row {height=145}
+
+::: {.card}
+
+**Q3. How do members and casual riders use the system differently?** Click days in the weekly chart to compare trip length and distance. Click a day again to remove it, or double-click to reset.
+
+Box plots use a random sample of 100,000 trips, with whiskers from the 5th to the 95th percentile. Distance is straight-line between stations and leaves out round trips.
+
+:::
+
+## Row {height=640}
 
 ```{python}
-#| title: "What does a typical trip look like for each rider type?"
-#| echo: false
-import json
+#| title: "Members and casual riders"
+def show_q3():
+    from pathlib import Path
 
-import numpy as np
+    import numpy as np
 
-q3 = pd.concat(map(pd.read_csv, Path("data").glob("JC-*.csv"))).drop_duplicates("ride_id")
-start = pd.to_datetime(q3["started_at"], format="mixed")
-q3["duration"] = (pd.to_datetime(q3["ended_at"], format="mixed") - start).dt.total_seconds() / 60
-q3["date"], q3["day"] = start.dt.date, start.dt.day_of_week
-q3["season"] = start.dt.month.map(lambda month: season_names[(month % 12) // 3])
-# Straight-line miles between stations, left blank for round trips.
-lat1, lng1, lat2, lng2 = (np.radians(q3[c]) for c in ["start_lat", "start_lng", "end_lat", "end_lng"])
-a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lng2 - lng1) / 2) ** 2
-q3["distance"] = (7917.6 * np.arcsin(np.sqrt(a))).mask(q3["start_station_id"] == q3["end_station_id"])
-q3 = q3[start >= "2025-10-01"][["season", "day", "date", "member_casual", "duration", "distance"]]
+    # One row per trip, from the raw monthly files.
+    trips = pd.concat(map(pd.read_csv, Path("data").glob("JC-*.csv"))).drop_duplicates("ride_id")
+    start = pd.to_datetime(trips["started_at"], format="mixed")
+    end = pd.to_datetime(trips["ended_at"], format="mixed")
+    trips["minutes"] = (end - start).dt.total_seconds() / 60
+    trips["date"] = start.dt.date
+    trips["day"] = start.dt.day_name().str[:3]
+    trips["season"] = start.dt.month.map(lambda m: seasons[(m % 12) // 3])
+    trips["rider"] = trips["member_casual"].map({"member": "Members", "casual": "Casual riders"})
 
-riders_order = ["member", "casual"]
-q3_data = {}
-for season in ["All year", *season_names]:
-    rows = q3 if season == "All year" else q3[q3["season"] == season]
-    counts = rows.groupby(["member_casual", "day"]).size()
-    dates = rows.groupby("day")["date"].nunique()
-    picks = {}
-    for mask in range(1, 128):  # every combination of days
-        chosen = rows[rows["day"].isin([d for d in range(7) if mask >> d & 1])]
-        quantiles = chosen.groupby("member_casual")[["duration", "distance"]].quantile([.05, .25, .5, .75, .95])
-        picks[mask] = {m: [quantiles.loc[r, m].round(3).tolist() for r in riders_order] for m in quantiles}
-        picks[mask]["share"] = f"{(chosen['member_casual'] == 'casual').mean():.1%}"[:-1]
-    q3_data[season] = {"week": [(counts[r] / dates).tolist() for r in riders_order], "picks": picks}
+    # Straight-line miles between stations. Round trips are left blank.
+    lat1, lng1, lat2, lng2 = (np.radians(trips[c]) for c in ["start_lat", "start_lng", "end_lat", "end_lng"])
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lng2 - lng1) / 2) ** 2
+    trips["miles"] = (7917.6 * np.arcsin(np.sqrt(a))).mask(trips["start_station_id"] == trips["end_station_id"])
+    trips = trips[start >= "2025-10-01"]
 
-display(HTML(
-    f'<div id="r-boxes" style="height:390px"></div><small>Whiskers show the 5th to 95th percentile. '
-    f'Distance is straight-line and leaves out round trips.</small>'
-    f'<script type="application/json" id="r-data">{json.dumps(q3_data)}</script>'
-))
-```
+    # The weekly chart counts every trip. The box plots use a random sample to keep the page fast.
+    week = trips.groupby(["season", "day", "rider"], as_index=False).agg(
+        trips=("ride_id", "size"), dates=("date", "nunique"))
+    sample = trips.sample(100000, random_state=1)[["season", "day", "rider", "minutes", "miles"]].round(2)
 
-# Routes
+    # Controls
+    season = alt.param(name="season", value="All year",
+                       bind=alt.binding_select(options=["All year", *seasons], name="Season "))
+    days = alt.param(name="days", value="All",
+                     bind=alt.binding_radio(options=["All", "Weekdays", "Weekends"], name="Days "))
+    show = alt.param(name="show", value="Trips per day",
+                     bind=alt.binding_radio(options=["Trips per day", "% of week"], name="Weekly chart "))
+    picked = alt.selection_point(name="picked", fields=["day"], on="click", toggle="true", clear="dblclick")
 
-## Row
+    in_season = "season == 'All year' || datum.season == season"
+    weekend = "(datum.day == 'Sat' || datum.day == 'Sun')"
+    # "All" follows the clicked days. The other two options override the clicks.
+    selected = {"or": [{"and": ["days == 'All'", {"param": "picked"}]},
+                       f"days == 'Weekends' && {weekend}", f"days == 'Weekdays' && !{weekend}"]}
 
-```{python}
-#| title: "Route Usage"
+    order = ["Members", "Casual riders"]
+    color = alt.Color("rider:N", title="Rider", scale=alt.Scale(domain=order, range=[blue, orange]),
+                      legend=alt.Legend(orient="bottom"))
+
+    week_chart = (
+        alt.Chart(week).transform_filter(in_season)
+        .transform_aggregate(trips="sum(trips)", dates="sum(dates)", groupby=["day", "rider"])
+        .transform_calculate(average="datum.trips / datum.dates")
+        .transform_joinaggregate(total="sum(average)", groupby=["rider"])
+        .transform_calculate(share="datum.average / datum.total",
+                             value="show == 'Trips per day' ? datum.average : 100 * datum.share")
+        .mark_bar(cursor="pointer")
+        .encode(
+            x=alt.X("day:N", sort=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], title=None,
+                    axis=alt.Axis(labelAngle=0)),
+            xOffset=alt.XOffset("rider:N", sort=order),
+            y=alt.Y("value:Q", title="Trips per day, or % of week"),
+            color=color,
+            opacity=alt.condition({"test": selected}, alt.value(1), alt.value(0.25)),
+            tooltip=[alt.Tooltip("day:N", title="Day"), alt.Tooltip("rider:N", title="Rider"),
+                     alt.Tooltip("average:Q", title="Trips per day", format=",.0f"),
+                     alt.Tooltip("share:Q", title="Share of week", format=".1%")],
+        )
+        .add_params(picked)
+        .properties(width=430, height=360, title="Across the week")
+    )
+
+    def box_plot(field, title):
+        # Percentiles of the selected trips, one column per percentile.
+        base = (
+            alt.Chart(sample).transform_filter(in_season).transform_filter(selected)
+            .transform_filter(f"isValid(datum.{field})")
+            .transform_quantile(field, probs=[0.05, 0.25, 0.5, 0.75, 0.95], groupby=["rider"], as_=["p", "v"])
+            .transform_calculate(p="'p' + round(datum.p * 100)")
+            .transform_pivot("p", value="v", groupby=["rider"])
+            .transform_calculate(label="'Median ' + format(datum.p50, '.2f')")
+            .encode(x=alt.X("rider:N", sort=order, title=None, axis=alt.Axis(labelAngle=0, labelExpr="split(datum.label, ' ')[0]")))
+        )
+        tips = [alt.Tooltip("rider:N", title="Rider")] + [
+            alt.Tooltip(f"p{p}:Q", title=name, format=".2f") for p, name in
+            [(95, "95th percentile"), (75, "75th percentile"), (50, "Median"),
+             (25, "25th percentile"), (5, "5th percentile")]]
+        whisker = base.mark_rule(strokeWidth=2).encode(
+            y=alt.Y("p5:Q", title=title), y2="p95:Q", color=color, tooltip=tips)
+        box = base.mark_bar(size=40).encode(y="p25:Q", y2="p75:Q", color=color, tooltip=tips)
+        median = base.mark_tick(color="white", size=40, thickness=3).encode(y="p50:Q", tooltip=tips)
+        label = base.mark_text(dy=-9, color="#203943").encode(y="p95:Q", text="label:N")
+        return alt.layer(whisker, box, median, label).properties(width=190, height=360, title=title)
+
+    chart = (
+        alt.hconcat(week_chart, box_plot("minutes", "Duration (minutes)"),
+                    box_plot("miles", "Distance (miles)"), spacing=35)
+        .add_params(season, days, show)
+        .resolve_scale(y="independent")
+        .configure_view(stroke=None)
+        .configure_axis(gridColor="#e6edf0", labelColor="#314752", titleColor="#314752")
+    )
+    document = chart.to_html(inline=True, embed_options={"actions": False, "renderer": "svg"})
+    # Put the controls above the charts.
+    controls = """<style>
+      body { margin: 0; font: 13px system-ui, sans-serif; }
+      #vis.vega-embed { display: flex; flex-direction: column-reverse; }
+      #vis .vega-bindings { display: flex; flex-wrap: wrap; gap: 24px; margin: 4px 5px 12px; }
+    </style>"""
+    # Use the last </head>. The bundled chart library also contains that text.
+    head, tag, body = document.rpartition("</head>")
+    document = head + controls + tag + body
+    display(HTML(
+        f'<iframe title="Members and casual riders" srcdoc="{escape(document, quote=True)}" '
+        'style="width:100%;height:560px;border:0"></iframe>'
+    ))
+
+
+show_q3()
 ```
