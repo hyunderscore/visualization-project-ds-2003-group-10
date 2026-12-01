@@ -53,7 +53,9 @@ alt.data_transformers.disable_max_rows()
 ## Row {height="145"}
 
 ::: card
-This dashboard uses public [Citi Bike trip data](https://citibikenyc.com/system-data) for Jersey City and Hoboken and [historical weather from Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api). **Explore: Time** compares trips over time, from January 2022 through October 2026. The latest year is partial. February 23, 2026 has no trip records and is omitted from daily averages.
+This dashboard uses public [Citi Bike trip data](https://citibikenyc.com/system-data) for Jersey City and Hoboken and [historical weather from Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api). 
+**Explore: Time** compares trips over time, from January 2022 through October 2026. The latest year is partial. February 23, 2026 has no trip records and is omitted from daily averages.
+**Explore: Routes** compares weekend vs weekday usage for different routes with atleast 100 trips from October 2025 through October 2026. 
 :::
 
 ## Row {height="330"}
@@ -761,7 +763,7 @@ show_q3()
 ## Row {height="145"}
 
 ::: card
-**Q4. Which routes are used more on weekdays or weekends, and when do trips on those routes start?**
+**Q4. What do popular and unusual routes say about how people travel?**
 
 Each point represents a directed route with at least 100 trips. Routes above the dashed line average more trips per weekend day. Routes below it average more trips per weekday. Use the two heatmaps to compare when riders start trips on selected routes.
 :::
