@@ -260,3 +260,136 @@ def show_q1():
 
 show_q1()
 ```
+
+# Explore: Riders
+
+## Row {height=145}
+
+::: {.card}
+
+**Q3. How do members and casual riders use the system differently?** Click days in the weekly chart to compare trip length and distance. Click a day again to remove it, or double-click to reset.
+
+Box plots use a random sample of 100,000 trips, with whiskers from the 5th to the 95th percentile. Distance is straight-line between stations and leaves out round trips.
+
+:::
+
+## Row {height=640}
+
+```{python}
+#| title: "Members and casual riders"
+def show_q3():
+    from pathlib import Path
+
+    import numpy as np
+
+    # One row per trip, from the raw monthly files.
+    trips = pd.concat(map(pd.read_csv, Path("data").glob("JC-*.csv"))).drop_duplicates("ride_id")
+    start = pd.to_datetime(trips["started_at"], format="mixed")
+    end = pd.to_datetime(trips["ended_at"], format="mixed")
+    trips["minutes"] = (end - start).dt.total_seconds() / 60
+    trips["date"] = start.dt.date
+    trips["day"] = start.dt.day_name().str[:3]
+    trips["season"] = start.dt.month.map(lambda m: seasons[(m % 12) // 3])
+    trips["rider"] = trips["member_casual"].map({"member": "Members", "casual": "Casual riders"})
+
+    # Straight-line miles between stations. Round trips are left blank.
+    lat1, lng1, lat2, lng2 = (np.radians(trips[c]) for c in ["start_lat", "start_lng", "end_lat", "end_lng"])
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lng2 - lng1) / 2) ** 2
+    trips["miles"] = (7917.6 * np.arcsin(np.sqrt(a))).mask(trips["start_station_id"] == trips["end_station_id"])
+    trips = trips[start >= "2025-10-01"]
+
+    # The weekly chart counts every trip. The box plots use a random sample to keep the page fast.
+    week = trips.groupby(["season", "day", "rider"], as_index=False).agg(
+        trips=("ride_id", "size"), dates=("date", "nunique"))
+    sample = trips.sample(100000, random_state=1)[["season", "day", "rider", "minutes", "miles"]].round(2)
+
+    # Controls
+    season = alt.param(name="season", value="All year",
+                       bind=alt.binding_select(options=["All year", *seasons], name="Season "))
+    days = alt.param(name="days", value="All",
+                     bind=alt.binding_radio(options=["All", "Weekdays", "Weekends"], name="Days "))
+    show = alt.param(name="show", value="Trips per day",
+                     bind=alt.binding_radio(options=["Trips per day", "% of week"], name="Weekly chart "))
+    picked = alt.selection_point(name="picked", fields=["day"], on="click", toggle="true", clear="dblclick")
+
+    in_season = "season == 'All year' || datum.season == season"
+    weekend = "(datum.day == 'Sat' || datum.day == 'Sun')"
+    # "All" follows the clicked days. The other two options override the clicks.
+    selected = {"or": [{"and": ["days == 'All'", {"param": "picked"}]},
+                       f"days == 'Weekends' && {weekend}", f"days == 'Weekdays' && !{weekend}"]}
+
+    order = ["Members", "Casual riders"]
+    color = alt.Color("rider:N", title="Rider", scale=alt.Scale(domain=order, range=[blue, orange]),
+                      legend=alt.Legend(orient="bottom"))
+
+    week_chart = (
+        alt.Chart(week).transform_filter(in_season)
+        .transform_aggregate(trips="sum(trips)", dates="sum(dates)", groupby=["day", "rider"])
+        .transform_calculate(average="datum.trips / datum.dates")
+        .transform_joinaggregate(total="sum(average)", groupby=["rider"])
+        .transform_calculate(share="datum.average / datum.total",
+                             value="show == 'Trips per day' ? datum.average : 100 * datum.share")
+        .mark_bar(cursor="pointer")
+        .encode(
+            x=alt.X("day:N", sort=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], title=None,
+                    axis=alt.Axis(labelAngle=0)),
+            xOffset=alt.XOffset("rider:N", sort=order),
+            y=alt.Y("value:Q", title="Trips per day, or % of week"),
+            color=color,
+            opacity=alt.condition({"test": selected}, alt.value(1), alt.value(0.25)),
+            tooltip=[alt.Tooltip("day:N", title="Day"), alt.Tooltip("rider:N", title="Rider"),
+                     alt.Tooltip("average:Q", title="Trips per day", format=",.0f"),
+                     alt.Tooltip("share:Q", title="Share of week", format=".1%")],
+        )
+        .add_params(picked)
+        .properties(width=430, height=360, title="Across the week")
+    )
+
+    def box_plot(field, title):
+        # Percentiles of the selected trips, one column per percentile.
+        base = (
+            alt.Chart(sample).transform_filter(in_season).transform_filter(selected)
+            .transform_filter(f"isValid(datum.{field})")
+            .transform_quantile(field, probs=[0.05, 0.25, 0.5, 0.75, 0.95], groupby=["rider"], as_=["p", "v"])
+            .transform_calculate(p="'p' + round(datum.p * 100)")
+            .transform_pivot("p", value="v", groupby=["rider"])
+            .transform_calculate(label="'Median ' + format(datum.p50, '.2f')")
+            .encode(x=alt.X("rider:N", sort=order, title=None, axis=alt.Axis(labelAngle=0, labelExpr="split(datum.label, ' ')[0]")))
+        )
+        tips = [alt.Tooltip("rider:N", title="Rider")] + [
+            alt.Tooltip(f"p{p}:Q", title=name, format=".2f") for p, name in
+            [(95, "95th percentile"), (75, "75th percentile"), (50, "Median"),
+             (25, "25th percentile"), (5, "5th percentile")]]
+        whisker = base.mark_rule(strokeWidth=2).encode(
+            y=alt.Y("p5:Q", title=title), y2="p95:Q", color=color, tooltip=tips)
+        box = base.mark_bar(size=40).encode(y="p25:Q", y2="p75:Q", color=color, tooltip=tips)
+        median = base.mark_tick(color="white", size=40, thickness=3).encode(y="p50:Q", tooltip=tips)
+        label = base.mark_text(dy=-9, color="#203943").encode(y="p95:Q", text="label:N")
+        return alt.layer(whisker, box, median, label).properties(width=190, height=360, title=title)
+
+    chart = (
+        alt.hconcat(week_chart, box_plot("minutes", "Duration (minutes)"),
+                    box_plot("miles", "Distance (miles)"), spacing=35)
+        .add_params(season, days, show)
+        .resolve_scale(y="independent")
+        .configure_view(stroke=None)
+        .configure_axis(gridColor="#e6edf0", labelColor="#314752", titleColor="#314752")
+    )
+    document = chart.to_html(inline=True, embed_options={"actions": False, "renderer": "svg"})
+    # Put the controls above the charts.
+    controls = """<style>
+      body { margin: 0; font: 13px system-ui, sans-serif; }
+      #vis.vega-embed { display: flex; flex-direction: column-reverse; }
+      #vis .vega-bindings { display: flex; flex-wrap: wrap; gap: 24px; margin: 4px 5px 12px; }
+    </style>"""
+    # Use the last </head>. The bundled chart library also contains that text.
+    head, tag, body = document.rpartition("</head>")
+    document = head + controls + tag + body
+    display(HTML(
+        f'<iframe title="Members and casual riders" srcdoc="{escape(document, quote=True)}" '
+        'style="width:100%;height:560px;border:0"></iframe>'
+    ))
+
+
+show_q3()
+```
