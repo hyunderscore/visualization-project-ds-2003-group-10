@@ -3,7 +3,7 @@ title: "How Riders Use Citi Bike"
 format:
   dashboard:
     scrolling: true
-    embed-resources: true
+    embed-resources: false
     theme: flatly
 jupyter: python3
 execute:
@@ -123,7 +123,7 @@ def show_q1():
         .transform_window(previous="lag(total)", sort=[alt.SortField("year")])
         .transform_calculate(
             change=f"datum.year < {latest_year} && isValid(datum.previous) ? datum.total - datum.previous : null",
-            coverage=f'datum.year == {latest_year} ? "Jan–Oct only" : "Full year"',
+            coverage=f'datum.year == {latest_year} ? "JanΓÇôOct only" : "Full year"',
         )
         .transform_calculate(abs_change="isValid(datum.change) ? abs(datum.change) : null")
         .transform_joinaggregate(biggest="max(abs_change)")
@@ -159,7 +159,7 @@ def show_q1():
         width="container", height=180,
         title=alt.Title(
             "Trips by year",
-            subtitle=["Blue marks the largest full-year change. The diamond is Jan–Oct 2026.", "Orange squares show trips in the selected months."],
+            subtitle=["Blue marks the largest full-year change. The diamond is JanΓÇôOct 2026.", "Orange squares show trips in the selected months."],
         ),
     )
 
@@ -176,8 +176,8 @@ def show_q1():
     ).add_params(month_brush)
     temp_points = by_month.mark_point(color=orange, filled=True, size=65).encode(
         x=month_axis,
-        y=alt.Y("temperature:Q", title="Average temperature (°F)", scale=alt.Scale(zero=False), axis=alt.Axis(orient="right", titleColor=orange, labelColor=orange)),
-        tooltip=[alt.Tooltip("month:T", title="Month", format="%B %Y"), alt.Tooltip("temperature:Q", title="Average temperature (°F)", format=".1f")],
+        y=alt.Y("temperature:Q", title="Average temperature (┬░F)", scale=alt.Scale(zero=False), axis=alt.Axis(orient="right", titleColor=orange, labelColor=orange)),
+        tooltip=[alt.Tooltip("month:T", title="Month", format="%B %Y"), alt.Tooltip("temperature:Q", title="Average temperature (┬░F)", format=".1f")],
     )
     monthly_chart = alt.layer(monthly_bars, temp_points).resolve_scale(y="independent").properties(
         width="container", height=208,
@@ -188,7 +188,7 @@ def show_q1():
         by_month.transform_filter(month_brush)
         .transform_regression("temperature", "total", params=True)
         .transform_calculate(
-            note='isValid(datum.rSquared) ? "Trips and temperature · Pearson r = " + format((datum.coef[1] < 0 ? -1 : 1) * sqrt(datum.rSquared), ".2f") : "Select at least two months with different temperatures to calculate correlation."',
+            note='isValid(datum.rSquared) ? "Trips and temperature ┬╖ Pearson r = " + format((datum.coef[1] < 0 ? -1 : 1) * sqrt(datum.rSquared), ".2f") : "Select at least two months with different temperatures to calculate correlation."',
         )
         .mark_text(align="left", baseline="middle", color="#47616d", fontSize=12)
         .encode(x=alt.value(0), y=alt.value(10), text="note:N")
@@ -259,6 +259,376 @@ def show_q1():
 
 
 show_q1()
+```
+
+# Explore: Place
+
+## Row {height=150}
+
+::: {.card}
+
+**Q2. Which areas and stations see the most rides?**
+
+Explore station activity from October 2025 through October 2026. Use the filters to compare ridership patterns and hover over the charts for details.
+
+:::
+
+## Row {height=1050}
+
+```{python}
+#| title: "Explore station activity"
+
+def show_q2():
+
+    place = pd.read_csv("data/q2_place.csv", dtype={"station_id": str})
+
+    place["day_type"] = place["day_type"].str.title()
+    place["season"] = place["season"].str.title()
+    place["lat"] = place["lat"].round(5)
+    place["lng"] = place["lng"].round(5)
+
+    rider = alt.param(
+        name="q2_rider",
+        value="all",
+        bind=alt.binding_select(
+            options=["all", "member", "casual"],
+            labels=["All riders", "Members", "Casual"],
+            name="Rider type "
+        )
+    )
+
+    bikes = sorted(place["bike"].unique())
+
+    bike = alt.param(
+        name="q2_bike",
+        value="all",
+        bind=alt.binding_select(
+            options=["all", *bikes],
+            name="Bike type "
+        )
+    )
+
+    season = alt.param(
+        name="q2_season",
+        value="all",
+        bind=alt.binding_select(
+            options=["all", "Winter", "Spring", "Summer", "Fall"],
+            name="Season "
+        )
+    )
+
+    direction = alt.param(
+        name="q2_direction",
+        value="Departures",
+        bind=alt.binding_select(
+            options=["Departures", "Arrivals"],
+            name="Station activity "
+        )
+    )
+
+    day = alt.param(
+        name="q2_day",
+        value="all",
+        bind=alt.binding_select(
+            options=["all", "Weekday", "Weekend"],
+            name="Day type "
+        )
+    )
+
+    ranking = alt.param(
+        name="q2_rank",
+        value="Most popular",
+        bind=alt.binding_select(
+            options=["Most popular", "Least popular"],
+            name="Ranking "
+        )
+    )
+
+    count = alt.param(
+        name="q2_count",
+        value=10,
+        bind=alt.binding_range(
+            min=5, max=20, step=1,
+            name="Number of stations "
+        )
+    )
+
+    base = alt.Chart(place).transform_filter(
+        "((q2_bike == 'all') || datum.bike == q2_bike) && "
+        "((q2_season == 'all') || datum.season == q2_season) && "
+        "((q2_day == 'all') || datum.day_type == q2_day) && "
+        "(datum.direction == q2_direction)"
+    )
+
+    filtered = base.transform_filter(
+        "(q2_rider == 'all') || datum.rider == q2_rider"
+    )
+
+    totals = filtered.transform_aggregate(
+        total="sum(trips)",
+        groupby=["station_id", "station", "lat", "lng"]
+    )
+
+    ranked = totals.transform_calculate(
+        rank_value="q2_rank == 'Most popular' ? -datum.total : datum.total"
+    ).transform_window(
+        position="row_number()",
+        sort=[alt.SortField("rank_value"), alt.SortField("station_id")]
+    ).transform_filter(
+        "datum.position <= q2_count"
+    )
+
+    station_chart = ranked.mark_bar(
+        color=teal,
+        cornerRadiusEnd=4
+    ).encode(
+        x=alt.X("total:Q", title="Trips", axis=alt.Axis(format="~s")),
+        y=alt.Y(
+            "station:N",
+            title=None,
+            sort=alt.EncodingSortField(field="position", op="min", order="ascending"),
+            axis=alt.Axis(labelLimit=160)
+        ),
+        tooltip=[
+            alt.Tooltip("station:N", title="Station"),
+            alt.Tooltip("total:Q", title="Trips", format=",d")
+        ]
+    ).properties(
+        width=320,
+        height=300,
+        title="Station popularity"
+    )
+
+    map_chart = filtered.transform_calculate(
+        grid_x="floor(datum.lng / 0.005) * 0.005",
+        grid_y="floor(datum.lat / 0.005) * 0.005"
+    ).transform_aggregate(
+        total="sum(trips)",
+        groupby=["grid_x", "grid_y"]
+    ).transform_calculate(
+        grid_x_end="datum.grid_x + 0.005",
+        grid_y_end="datum.grid_y + 0.005"
+    ).mark_rect(
+        stroke="white",
+        strokeWidth=0.5
+    ).encode(
+        x=alt.X("grid_x:Q", title="Longitude", scale=alt.Scale(zero=False)),
+        x2="grid_x_end:Q",
+        y=alt.Y("grid_y:Q", title="Latitude", scale=alt.Scale(zero=False)),
+        y2="grid_y_end:Q",
+        color=alt.Color(
+            "total:Q",
+            title="Trips",
+            scale=alt.Scale(scheme="tealblues")
+        ),
+        tooltip=[
+            alt.Tooltip("grid_y:Q", title="Latitude", format=".3f"),
+            alt.Tooltip("grid_x:Q", title="Longitude", format=".3f"),
+            alt.Tooltip("total:Q", title="Trips", format=",d")
+        ]
+    ).properties(
+        width=320,
+        height=300,
+        title=alt.Title(
+            "Geographic ridership heatmap",
+            subtitle="Darker grid cells represent more trips."
+        )
+    )
+
+    comparison_chart = base.transform_calculate(
+        member_trips="datum.rider == 'member' ? datum.trips : 0",
+        casual_trips="datum.rider == 'casual' ? datum.trips : 0"
+    ).transform_aggregate(
+        members="sum(member_trips)",
+        casuals="sum(casual_trips)",
+        total="sum(trips)",
+        groupby=["station_id", "station"]
+    ).transform_calculate(
+        dominant="datum.members >= datum.casuals ? 'Members' : 'Casual'"
+    ).mark_circle(
+        opacity=0.7
+    ).encode(
+        x=alt.X("casuals:Q", title="Casual trips"),
+        y=alt.Y("members:Q", title="Member trips"),
+        size=alt.Size(
+            "total:Q",
+            title="Total trips",
+            scale=alt.Scale(range=[25, 600])
+        ),
+        color=alt.Color(
+            "dominant:N",
+            title="Dominant rider",
+            scale=alt.Scale(
+                domain=["Members", "Casual"],
+                range=[blue, orange]
+            )
+        ),
+        tooltip=[
+            alt.Tooltip("station:N", title="Station"),
+            alt.Tooltip("members:Q", title="Member trips", format=",d"),
+            alt.Tooltip("casuals:Q", title="Casual trips", format=",d")
+        ]
+    ).properties(
+        width=320,
+        height=300,
+        title=alt.Title(
+            "Member versus casual riders",
+            subtitle="Both rider types are always shown."
+        )
+    )
+
+    heatmap = filtered.transform_aggregate(
+        total="sum(trips)",
+        groupby=["station_id", "station", "hour"]
+    ).transform_joinaggregate(
+        station_total="sum(total)",
+        groupby=["station_id"]
+    ).transform_calculate(
+        rank_value="q2_rank == 'Most popular' ? -datum.station_total : datum.station_total"
+    ).transform_window(
+        position="dense_rank()",
+        sort=[alt.SortField("rank_value"), alt.SortField("station_id")]
+    ).transform_filter(
+        "datum.position <= q2_count"
+    ).mark_rect().encode(
+        x=alt.X(
+            "hour:O",
+            title="Hour of day",
+            sort=list(range(24)),
+            axis=alt.Axis(labelAngle=0)
+        ),
+        y=alt.Y(
+            "station:N",
+            title=None,
+            sort=alt.EncodingSortField(field="position", op="min", order="ascending"),
+            axis=alt.Axis(labelLimit=160)
+        ),
+        color=alt.Color(
+            "total:Q",
+            title="Trips",
+            scale=alt.Scale(scheme="tealblues")
+        ),
+        tooltip=[
+            alt.Tooltip("station:N", title="Station"),
+            alt.Tooltip("hour:O", title="Hour"),
+            alt.Tooltip("total:Q", title="Trips", format=",d")
+        ]
+    ).properties(
+        width=320,
+        height=300,
+        title="Hourly station activity"
+    )
+
+    top = alt.hconcat(
+        station_chart, map_chart, spacing=25
+    ).resolve_scale(color="independent")
+
+    bottom = alt.hconcat(
+        comparison_chart, heatmap, spacing=25
+    ).resolve_scale(color="independent")
+
+    chart = alt.vconcat(
+        top, bottom, spacing=30
+    ).add_params(
+        rider, bike, season, direction, day, ranking, count
+    ).resolve_scale(
+        color="independent"
+    ).configure_view(
+        stroke=None
+    ).configure_title(
+        anchor="start",
+        fontSize=15,
+        color="#203943"
+    ).configure_axis(
+        gridColor="#e6edf0",
+        labelColor="#314752",
+        titleColor="#314752"
+    )
+
+    import base64
+    import gzip
+    import json
+    import textwrap
+
+    spec = chart.to_dict()
+    datasets = spec.pop("datasets", {})
+    packed = base64.b64encode(
+        gzip.compress(json.dumps(datasets, separators=(",", ":")).encode())
+    ).decode()
+    chunks = json.dumps(textwrap.wrap(packed, 4000), indent=2)
+
+    document = chart.to_html(
+        inline=True,
+        embed_options={"actions": False, "renderer": "canvas"}
+    )
+    start = document.index("const spec =")
+    end = document.index("const embedOpt =", start)
+    document = document[:start] + "const spec = " + json.dumps(spec) + ";\n" + document[end:]
+    document = document.replace(
+        "vegaEmbed('#vis', spec, embedOpt).catch(console.error);",
+        """(async () => {
+          const packed = """ + chunks + """.join('');
+          const bytes = Uint8Array.from(atob(packed), c => c.charCodeAt(0));
+          const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+          spec.datasets = JSON.parse(await new Response(stream).text());
+          await vegaEmbed('#vis', spec, embedOpt);
+        })().catch(error => {
+          document.getElementById('vis').textContent = error.message;
+          console.error(error);
+        });"""
+    )
+
+    controls = """
+    <style>
+      body {
+        margin: 0;
+        font: 13px system-ui, sans-serif;
+      }
+      #vis.vega-embed {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 20px;
+}
+
+#vis .vega-bindings {
+    order: -1 !important;
+}
+      #vis .vega-bindings {
+        flex: 0 0 175px;
+        background: #f4f7f8;
+        border: 1px solid #dce5e8;
+        border-radius: 8px;
+        padding: 16px;
+      }
+      #vis .vega-bind {
+        margin-bottom: 20px;
+      }
+      #vis .vega-bind-name {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 8px;
+      }
+      #vis select {
+        width: 100%;
+        padding: 5px;
+      }
+      #vis input[type=range] {
+        width: 100%;
+      }
+    </style>
+    """
+
+    document = document.replace("</body>", controls + "</body>", 1)
+
+    display(HTML(
+        f'<iframe title="Interactive station charts" '
+        f'srcdoc="{escape(document, quote=True)}" '
+        'style="width:100%;height:990px;border:0"></iframe>'
+    ))
+
+show_q2()
 ```
 
 # Explore: Riders
