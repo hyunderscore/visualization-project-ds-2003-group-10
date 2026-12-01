@@ -336,6 +336,133 @@ if weather_path.exists():
     show_chart(fig)
 ```
 
+# Explore: Riders {orientation="columns"}
+
+## Column {width=20%}
+
+::: {.card title="Filters"}
+```{=html}
+<div class="px-3 pb-2">
+  <b>Season</b>
+  <select id="r-season" class="form-select form-select-sm mb-2">
+    <option>All year</option><option>Winter</option><option>Spring</option><option>Summer</option><option>Fall</option>
+  </select>
+  <b>Days</b>
+  <div class="btn-group-vertical w-100 mb-2">
+    <button class="btn btn-outline-secondary btn-sm" data-days="127">All days</button>
+    <button class="btn btn-outline-secondary btn-sm" data-days="31">Weekdays</button>
+    <button class="btn btn-outline-secondary btn-sm" data-days="96">Weekends</button>
+  </div>
+  <label><input type="checkbox" id="r-percent"> Show % of each group's week</label>
+  <div id="r-summary" class="mt-2"></div>
+</div>
+<script type="module">
+const data = JSON.parse(document.getElementById("r-data").textContent);
+const $ = (id) => document.getElementById(id);
+const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const names = ["Members", "Casual riders"], colors = ["#2469a5", "#b45324"];
+const config = { responsive: true, displayModeBar: false };
+let picked = 127; // one bit per day, so 127 means all seven
+
+function draw() {
+  const season = $("r-season").value, percent = $("r-percent").checked;
+  const stats = data[season].picks[picked];
+
+  const bars = data[season].week.map((values, r) => {
+    const total = values.reduce((a, b) => a + b);
+    return { type: "bar", name: names[r], x: days, y: percent ? values.map((v) => v / total) : values,
+      marker: { color: colors[r], opacity: days.map((_, d) => (picked >> d & 1 ? 1 : 0.25)) },
+      hovertemplate: percent ? "%{x}: %{y:.1%}" : "%{x}: %{y:,.0f} trips per day" };
+  });
+  Plotly.react("r-week", bars, { height: 390, margin: { t: 10, r: 10 }, legend: { orientation: "h", entrywidth: 120 },
+    xaxis: { fixedrange: true }, yaxis: { fixedrange: true, tickformat: percent ? ".0%" : ",",
+    title: { text: percent ? "Share of each group's week" : "Average trips per day" } } }, config);
+
+  const boxes = ["duration", "distance"].flatMap((m, i) => names.map((name, r) => {
+    const [low, q1, median, q3, high] = stats[m][r].map((v) => [v]);
+    const place = { name, x: [name.split(" ")[0]], xaxis: i ? "x2" : "x", yaxis: i ? "y2" : "y" };
+    const text = ["5th percentile", "25th percentile", "Median", "75th percentile", "95th percentile"]
+      .map((label, k) => `${label}: ${stats[m][r][k].toFixed(2)}`).reverse().join("<br>");
+    // The box draws the shape; an invisible point carries a clearly labelled hover.
+    return [{ ...place, type: "box", lowerfence: low, q1, median, q3, upperfence: high,
+        marker: { color: colors[r] }, hoverinfo: "skip" },
+      { ...place, type: "scatter", y: median, marker: { color: colors[r], opacity: 0 },
+        hovertemplate: `${text}<extra>${name}</extra>` }];
+  })).flat();
+  Plotly.react("r-boxes", boxes, { height: 390, hovermode: "closest", hoverdistance: 100, showlegend: false, margin: { t: 10, r: 10, l: 40 },
+    grid: { rows: 1, columns: 2, pattern: "independent" },
+    xaxis: { title: { text: "Duration (min)" } }, xaxis2: { title: { text: "Distance (mi)" } },
+    yaxis: { rangemode: "tozero" }, yaxis2: { rangemode: "tozero" } }, config);
+
+  const line = (label, m, unit) => `<div>${label}</div>` + names.map((name, r) =>
+    `<div style="color:${colors[r]}">${name}: ${stats[m][r][2].toFixed(m === "duration" ? 1 : 2)} ${unit}</div>`).join("");
+  $("r-summary").innerHTML = `<div>Casual share of trips: <b>${stats.share}%</b></div>` +
+    line("Median duration", "duration", "min") + line("Median distance", "distance", "mi");
+  document.querySelectorAll("[data-days]").forEach((b) => b.classList.toggle("active", +b.dataset.days === picked));
+}
+
+$("r-season").onchange = $("r-percent").onchange = draw;
+document.querySelectorAll("[data-days]").forEach((b) => (b.onclick = () => { picked = +b.dataset.days; draw(); }));
+draw();
+// From "all days", a click picks one day. Later clicks add or remove days.
+$("r-week").on("plotly_click", (e) => {
+  const bit = 1 << days.indexOf(e.points[0].x);
+  picked = (picked === 127 ? bit : picked ^ bit) || 127;
+  setTimeout(draw);
+});
+</script>
+```
+:::
+
+## Column {width=40%}
+
+```{python}
+#| title: "How do members and casual riders differ across the week?"
+#| echo: false
+display(HTML('<b>Click days to compare trip length and distance.</b><div id="r-week" style="height:390px"></div>'))
+```
+
+## Column {width=40%}
+
+```{python}
+#| title: "What does a typical trip look like for each rider type?"
+#| echo: false
+import json
+
+import numpy as np
+
+q3 = pd.concat(map(pd.read_csv, Path("data").glob("JC-*.csv"))).drop_duplicates("ride_id")
+start = pd.to_datetime(q3["started_at"], format="mixed")
+q3["duration"] = (pd.to_datetime(q3["ended_at"], format="mixed") - start).dt.total_seconds() / 60
+q3["date"], q3["day"] = start.dt.date, start.dt.day_of_week
+q3["season"] = start.dt.month.map(lambda month: season_names[(month % 12) // 3])
+# Straight-line miles between stations, left blank for round trips.
+lat1, lng1, lat2, lng2 = (np.radians(q3[c]) for c in ["start_lat", "start_lng", "end_lat", "end_lng"])
+a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lng2 - lng1) / 2) ** 2
+q3["distance"] = (7917.6 * np.arcsin(np.sqrt(a))).mask(q3["start_station_id"] == q3["end_station_id"])
+q3 = q3[start >= "2025-10-01"][["season", "day", "date", "member_casual", "duration", "distance"]]
+
+riders_order = ["member", "casual"]
+q3_data = {}
+for season in ["All year", *season_names]:
+    rows = q3 if season == "All year" else q3[q3["season"] == season]
+    counts = rows.groupby(["member_casual", "day"]).size()
+    dates = rows.groupby("day")["date"].nunique()
+    picks = {}
+    for mask in range(1, 128):  # every combination of days
+        chosen = rows[rows["day"].isin([d for d in range(7) if mask >> d & 1])]
+        quantiles = chosen.groupby("member_casual")[["duration", "distance"]].quantile([.05, .25, .5, .75, .95])
+        picks[mask] = {m: [quantiles.loc[r, m].round(3).tolist() for r in riders_order] for m in quantiles}
+        picks[mask]["share"] = f"{(chosen['member_casual'] == 'casual').mean():.1%}"[:-1]
+    q3_data[season] = {"week": [(counts[r] / dates).tolist() for r in riders_order], "picks": picks}
+
+display(HTML(
+    f'<div id="r-boxes" style="height:390px"></div><small>Whiskers show the 5th to 95th percentile. '
+    f'Distance is straight-line and leaves out round trips.</small>'
+    f'<script type="application/json" id="r-data">{json.dumps(q3_data)}</script>'
+))
+```
+
 # Routes
 
 ## Row
