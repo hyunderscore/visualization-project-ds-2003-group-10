@@ -763,3 +763,137 @@ def show_q3():
 
 show_q3()
 ```
+
+# Explore: Routes
+
+## Row {height=590}
+
+```{python}
+#| title: "Average weekday and weekend trips by route"
+import json
+import plotly.express as px
+import plotly.graph_objects as go
+
+station_ids = ['start_station_id', 'end_station_id']
+id_types = dict.fromkeys(station_ids, 'string')
+plot_routes = pd.read_csv('data/route_scatter.csv', dtype=id_types)
+heatmap_data = pd.read_csv('data/route_heatmap.csv', dtype=id_types)
+fig = px.scatter(
+    plot_routes,
+    x='weekday_avg',
+    y='weekend_avg',
+    hover_name='route',
+    custom_data=['total_trips'],
+    labels={
+        'weekday_avg': 'Average trips per weekday',
+        'weekend_avg': 'Average trips per weekend day',
+    },
+    opacity=0.55,
+    render_mode='webgl',
+)
+fig.update_traces(
+    marker=dict(size=5),
+    hovertemplate=(
+        '%{hovertext}<br>Weekday: %{x:.2f}<br>Weekend: %{y:.2f}'
+        '<br>Total trips: %{customdata[0]:,}<extra></extra>'
+    ),
+)
+
+fig.add_scatter(
+    x=[0,14],
+    y=[0,14],
+    mode='lines',
+    name='Equal daily averages',
+    line=dict(color='gray', dash='dash'),
+    hoverinfo='skip',
+    showlegend=False,
+)
+
+fig.update_xaxes(range=[0, 14])
+fig.update_yaxes(range=[0,14])
+fig.update_layout(height=500)
+
+scatter_html = fig.to_html(full_html=False, include_plotlyjs=True)
+display(HTML(scatter_html))
+```
+
+## Row {height=950}
+
+```{python}
+#| title: "Compare trip start times for two routes"
+route_choices = plot_routes.sort_values('route', key=lambda s: s.str.casefold())
+route_ids = list(route_choices[station_ids].itertuples(index=False, name=None))
+labels = route_choices['route'].tolist()
+days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+hours = [f'{hour:02d}:00' for hour in range(24)]
+
+counts = (
+    heatmap_data.set_index(station_ids + ['weekday', 'hour'])['trip_count']
+    .unstack(['weekday', 'hour'], fill_value=0)
+    .reindex(index=pd.MultiIndex.from_tuples(route_ids, names=station_ids),
+             columns=pd.MultiIndex.from_product([range(7), range(24)]), fill_value=0)
+)
+
+def heatmap(label, trip_counts):
+    trip_shares = trip_counts / max(trip_counts.sum(), 1)
+
+    fig = go.Figure(go.Heatmap(
+        x=hours,
+        y=days,
+        z=trip_shares,
+        customdata=trip_counts,
+        colorscale='Blues',
+        zmin=0,
+        zmax=trip_shares.max() or 1,
+        colorbar={'title': 'Share of trips', 'tickformat': '.1%'},
+        hovertemplate=(
+            '%{y} at %{x}<br>Share of trips: %{z:.2%}'
+            '<br>Trips: %{customdata:,}<extra></extra>'
+        ),
+    ))
+    fig.update_layout(
+        title=label,
+        xaxis_title='Trip start hour',
+        yaxis_title='Day of week',
+        template='plotly_white',
+        height=350,
+    )
+    fig.update_xaxes(tickvals=hours[::3])
+    fig.update_yaxes(autorange='reversed')
+
+    return fig
+
+# Both selectors share one count table inside the static dashboard.
+panels = []
+for i, route in enumerate([('JC115', 'JC013'), ('JC052', 'JC052')]):
+    selected = route_ids.index(route) if route in route_ids else 0
+    options = ''.join(
+        f'<option value="{j}" {"selected" if j == selected else ""}>{escape(label)}</option>'
+        for j, label in enumerate(labels)
+    )
+    figure = heatmap(labels[selected], counts.iloc[selected].to_numpy().reshape(7, 24))
+    chart = figure.to_html(full_html=False, include_plotlyjs=(i == 0), div_id=f'route-plot-{i}')
+    panels.append(f'<label>Route {i + 1} <select>{options}</select></label>{chart}')
+
+script = """
+<script>
+const counts = ROUTE_COUNTS;
+document.querySelectorAll('select').forEach((select, i) => {
+    select.addEventListener('change', () => {
+        const row = counts[Number(select.value)];
+        const total = row.reduce((sum, n) => sum + n, 0);
+        const trips = Array.from({length: 7}, (_, d) => row.slice(d * 24, (d + 1) * 24));
+        const shares = trips.map(day => day.map(n => n / (total || 1)));
+        Plotly.update('route-plot-' + i, {
+            z: [shares], customdata: [trips], zmax: [Math.max(...shares.flat()) || 1]
+        }, {'title.text': select.selectedOptions[0].text}, [0]);
+    });
+});
+</script>
+""".replace('ROUTE_COUNTS', json.dumps(counts.to_numpy().tolist(), separators=(',', ':')))
+document = '<style>body{margin:0;font:15px system-ui}select{max-width:85%}</style>' + ''.join(panels) + script
+display(HTML(
+    f'<iframe title="Route heatmaps" srcdoc="{escape(document, quote=True)}" '
+    'style="width:100%;height:840px;border:0"></iframe>'
+))
+```
