@@ -50,15 +50,13 @@ alt.data_transformers.disable_max_rows()
 
 # About
 
-## Row {height=145}
+## Row {height="145"}
 
-::: {.card}
-
+::: card
 This dashboard uses public [Citi Bike trip data](https://citibikenyc.com/system-data) for Jersey City and Hoboken and [historical weather from Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api). **Explore: Time** compares trips over time, from January 2022 through October 2026. The latest year is partial. February 23, 2026 has no trip records and is omitted from daily averages.
-
 :::
 
-## Row {height=330}
+## Row {height="330"}
 
 ```{python}
 #| title: "Average daily trips by day of week"
@@ -80,15 +78,13 @@ show_weekday_summary()
 
 # Explore: Time
 
-## Row {height=125}
+## Row {height="125"}
 
-::: {.card}
-
+::: card
 **Q1. How does Citi Bike ridership change over time?** Click a year to see its months. Drag across the monthly chart to focus the linked views. Double-click the monthly chart to clear the brush, or the yearly chart to show all years.
-
 :::
 
-## Row {height=1310}
+## Row {height="1310"}
 
 ```{python}
 #| title: "Ridership over time"
@@ -263,17 +259,15 @@ show_q1()
 
 # Explore: Place
 
-## Row {height=150}
+## Row {height="150"}
 
-::: {.card}
-
+::: card
 **Q2. Which areas and stations see the most rides?**
 
 Explore station activity from October 2025 through October 2026. Use the filters to compare ridership patterns and hover over the charts for details.
-
 :::
 
-## Row {height=1050}
+## Row {height="1050"}
 
 ```{python}
 #| title: "Explore station activity"
@@ -633,17 +627,15 @@ show_q2()
 
 # Explore: Riders
 
-## Row {height=145}
+## Row {height="145"}
 
-::: {.card}
-
+::: card
 **Q3. How do members and casual riders use the system differently?** Click days in the weekly chart to compare trip length and distance. Click a day again to remove it, or double-click to reset.
 
 Box plots use a random sample of 100,000 trips, with whiskers from the 5th to the 95th percentile. Distance is straight-line between stations and leaves out round trips.
-
 :::
 
-## Row {height=640}
+## Row {height="640"}
 
 ```{python}
 #| title: "Members and casual riders"
@@ -762,4 +754,213 @@ def show_q3():
 
 
 show_q3()
+```
+
+# Explore: Routes
+
+## Row {height="145"}
+
+::: card
+**Q4. Which routes are used more on weekdays or weekends, and when do trips on those routes start?**
+
+Each point represents a directed route with at least 100 trips. Routes above the dashed line average more trips per weekend day. Routes below it average more trips per weekday. Use the two heatmaps to compare when riders start trips on selected routes.
+:::
+
+## Row {height="580"}
+
+```{python}
+#| title: "Average weekday and weekend trips by route"
+import json
+
+import plotly.express as px
+import plotly.graph_objects as go
+
+from pathlib import Path
+
+def show_route_card(content, title, height):
+    resize = '''
+    <script>
+    const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) Plotly.Plots.resize(entry.target);
+        }
+    });
+    document.querySelectorAll('.plotly-graph-div').forEach(plot => observer.observe(plot));
+    </script>
+    '''
+    document = (
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<style>body{margin:0;font:15px system-ui}select{max-width:85%}</style>'
+        '</head><body>' + content + resize + '</body></html>'
+    )
+    folder = Path('route-charts')
+    folder.mkdir(exist_ok=True)
+    filename = '-'.join(title.lower().split()) + '.html'
+    path = folder / filename
+    path.write_text(document, encoding='utf-8')
+
+    frame = (
+        f'<iframe title="{escape(title, quote=True)}" '
+        f'src="{path.as_posix()}" loading="lazy" '
+        f'style="display:block;width:100%;max-width:960px;height:{height}px;'
+        'margin:0 auto;border:0;flex:none"></iframe>'
+    )
+    display({'text/html': frame}, raw=True)
+
+station_ids = ['start_station_id', 'end_station_id']
+id_types = dict.fromkeys(station_ids, 'string')
+
+plot_routes = pd.read_csv('data/route_scatter.csv', dtype=id_types)
+heatmap_data = pd.read_csv('data/route_heatmap.csv', dtype=id_types)
+
+fig = px.scatter(
+    plot_routes,
+    x='weekday_avg',
+    y='weekend_avg',
+    hover_name='route',
+    custom_data=['total_trips'],
+    labels={
+        'weekday_avg': 'Average trips per weekday',
+        'weekend_avg': 'Average trips per weekend day',
+    },
+    opacity=0.55,
+    render_mode='webgl',
+)
+
+_ = fig.update_traces(
+    marker=dict(size=5),
+    hovertemplate=(
+        '%{hovertext}<br>Weekday: %{x:.2f}<br>Weekend: %{y:.2f}'
+        '<br>Total trips: %{customdata[0]:,}<extra></extra>'
+    ),
+)
+
+_ = fig.add_scatter(
+    x=[0, 14],
+    y=[0, 14],
+    mode='lines',
+    name='Equal daily averages',
+    line=dict(color='gray', dash='dash'),
+    hoverinfo='skip',
+    showlegend=False,
+)
+
+_ = fig.update_xaxes(range=[0, 14])
+_ = fig.update_yaxes(range=[0, 14])
+_ = fig.update_layout(height=500)
+
+show_route_card(
+    fig.to_html(full_html=False, include_plotlyjs=True),
+    'Average weekday and weekend trips by route',
+    500,
+)
+```
+
+## Row {height="950"}
+
+```{python}
+#| title: "Compare trip start times for two routes"
+route_choices = plot_routes.sort_values('route', key=lambda s: s.str.casefold())
+route_ids = list(route_choices[station_ids].itertuples(index=False, name=None))
+route_labels = route_choices['route'].tolist()
+
+days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+hours = [f'{hour:02d}:00' for hour in range(24)]
+
+# The CSV already contains trip counts. Fill missing weekday-hour bins with zero.
+counts = (
+    heatmap_data.set_index(station_ids + ['weekday', 'hour'])['trip_count']
+    .unstack(['weekday', 'hour'], fill_value=0)
+    .reindex(
+        index=pd.MultiIndex.from_frame(route_choices[station_ids]),
+        columns=pd.MultiIndex.from_product([range(7), range(24)]),
+        fill_value=0,
+    )
+)
+
+
+def heatmap(label, trip_counts):
+    trip_shares = trip_counts / max(trip_counts.sum(), 1)
+
+    fig = go.Figure(go.Heatmap(
+        x=hours,
+        y=days,
+        z=trip_shares,
+        customdata=trip_counts,
+        colorscale='Blues',
+        zmin=0,
+        zmax=trip_shares.max() or 1,
+        colorbar={'title': 'Share of trips', 'tickformat': '.1%'},
+        hovertemplate=(
+            '%{y} at %{x}<br>Share of trips: %{z:.2%}'
+            '<br>Trips: %{customdata:,}<extra></extra>'
+        ),
+    ))
+
+    fig.update_layout(
+        title=label,
+        xaxis_title='Trip start hour',
+        yaxis_title='Day of week',
+        template='plotly_white',
+        height=350,
+    )
+    fig.update_xaxes(tickvals=hours[::3])
+    fig.update_yaxes(autorange='reversed')
+    return fig
+
+
+default_routes = [
+    ('JC115', 'JC013'),  # Grove St PATH → Marin Light Rail
+    ('JC052', 'JC052'),  # Liberty Light Rail → Liberty Light Rail
+]
+
+# Each dropdown uses the same alphabetical order as the rows in counts.
+panels = []
+for i, route in enumerate(default_routes):
+    selected = route_ids.index(route)
+    options = []
+    for j, label in enumerate(route_labels):
+        selected_attr = ' selected' if j == selected else ''
+        options.append(f'<option value="{j}"{selected_attr}>{escape(label)}</option>')
+
+    trip_counts = counts.iloc[selected].to_numpy().reshape(7, 24)
+    fig = heatmap(route_labels[selected], trip_counts)
+    chart = fig.to_html(
+        full_html=False,
+        include_plotlyjs=(i == 0),
+        div_id=f'route-plot-{i}',
+    )
+    dropdown = f'<select>{"".join(options)}</select>'
+    panels.append(f'<label>Route {i + 1} {dropdown}</label>{chart}')
+
+# Update only the selected heatmap when its dropdown changes.
+script = '''
+<script>
+const counts = ROUTE_COUNTS;
+
+document.querySelectorAll('select').forEach((select, i) => {
+    select.addEventListener('change', () => {
+        const row = counts[Number(select.value)];
+        const total = row.reduce((sum, n) => sum + n, 0);
+        const trips = Array.from({length: 7}, (_, day) =>
+            row.slice(day * 24, (day + 1) * 24)
+        );
+        const shares = trips.map(day => day.map(n => n / (total || 1)));
+
+        Plotly.update(
+            'route-plot-' + i,
+            {
+                z: [shares],
+                customdata: [trips],
+                zmax: [Math.max(...shares.flat()) || 1]
+            },
+            {'title.text': select.selectedOptions[0].text},
+            [0]
+        );
+    });
+});
+</script>
+'''.replace('ROUTE_COUNTS', json.dumps(counts.to_numpy().tolist(), separators=(',', ':')))
+
+show_route_card(''.join(panels) + script, 'Compare trip start times for two routes', 800)
 ```
