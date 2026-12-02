@@ -16,7 +16,6 @@ from html import escape
 
 import altair as alt
 import pandas as pd
-import vl_convert
 from IPython.display import HTML, display
 
 daily = pd.read_csv("data/q1_daily.csv", parse_dates=["date"])
@@ -48,35 +47,47 @@ muted = "#9cabb6"
 alt.data_transformers.disable_max_rows()
 ```
 
-# About
+# Dataset Overview
 
-## Row {height="145"}
+## Row {height="140"}
 
-::: card
-This dashboard uses public [Citi Bike trip data](https://citibikenyc.com/system-data) for Jersey City and Hoboken and [historical weather from Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api). 
-**Explore: Time** compares trips over time, from January 2022 through October 2026. The latest year is partial. February 23, 2026 has no trip records and is omitted from daily averages.
-**Explore: Routes** compares weekend vs weekday usage for different routes with atleast 100 trips from October 2025 through October 2026. 
+::: {.card}
+**Citi Bike in Jersey City and Hoboken, New Jersey**
+
+Each trip record includes start and end times, station information, bike type, and whether the rider was a member or a casual rider.
 :::
 
-## Row {height="330"}
+## Row {height="150"}
 
 ```{python}
-#| title: "Average daily trips by day of week"
-def show_weekday_summary():
-    order = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    by_day = daily.groupby("date", as_index=False)["trips"].sum()
-    by_day["weekday"] = by_day["date"].dt.day_name().str[:3]
-    means = by_day.groupby("weekday", as_index=False)["trips"].mean()
-    chart = alt.Chart(means).mark_bar(color=teal).encode(
-        x=alt.X("weekday:N", sort=order, title="Day of week", axis=alt.Axis(labelAngle=0)),
-        y=alt.Y("trips:Q", title="Average trips per day", axis=alt.Axis(format="~s")),
-    ).properties(width=680, height=215)
-    svg = vl_convert.vegalite_to_svg(chart.to_dict())
-    display(HTML('<div style="max-width:760px;margin:auto;overflow:auto">' + svg + '</div>'))
-
-
-show_weekday_summary()
+#| content: valuebox
+#| title: "Trips in the time analysis"
+#| color: primary
+dict(value=f"{int(daily['trips'].sum()):,}")
 ```
+
+```{python}
+#| title: "Date range for the time analysis"
+first_trip_month = daily["date"].min().strftime("%B %Y")
+last_trip_month = daily["date"].max().strftime("%B %Y")
+display(HTML(f"<p><strong>{first_trip_month} to {last_trip_month}</strong></p>"))
+```
+
+## Row {height="195"}
+
+::: {.card}
+**Data coverage**
+
+- **Time** uses the date range shown above. The 2026 data covers January through October. February 23, 2026 has no trip records and is omitted from daily averages.
+- **Place**, **Riders**, and **Routes** use trips from October 2025 through October 2026.
+:::
+
+::: {.card}
+**Data sources**
+
+- [Citi Bike system data](https://citibikenyc.com/system-data) provides the trip records.
+- [Open-Meteo historical weather](https://open-meteo.com/en/docs/historical-weather-api) provides the monthly temperatures used in the time analysis.
+:::
 
 # Explore: Time
 
