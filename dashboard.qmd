@@ -640,15 +640,27 @@ show_q2()
 
 # Explore: Riders
 
-## Row {height="145"}
+## Row {height="110"}
 
 ::: card
-**Q3. How do members and casual riders use the system differently?** Click days in the weekly chart to compare trip length and distance. Click a day again to remove it, or double-click to reset.
-
-Box plots use a random sample of 100,000 trips, with whiskers from the 5th to the 95th percentile. Distance is straight-line between stations and leaves out round trips.
+**Q3. How do members and casual riders use the system differently?** Click days in the weekly chart to compare trip length and distance. Click a day again to remove it, or double-click to reset. The notes on the charts update with your selection.
 :::
 
-## Row {height="640"}
+## Row {height="150"}
+
+::: card
+**1. Members ride for the weekday routine.** They make 76% of all trips and ride most Monday to Friday, about 2,280 trips a day against 1,630 on a weekend day.
+:::
+
+::: card
+**2. Casual riders fill in the weekend.** Their share of trips rises from 21% on weekdays to 32% on weekends, and Saturday is their busiest day, with about 860 trips.
+:::
+
+::: card
+**3. Casual trips are longer.** The median casual trip lasts 8.1 minutes and covers 0.85 miles, against 5.7 minutes and 0.64 miles for members.
+:::
+
+## Row {height="720"}
 
 ```{python}
 #| title: "Members and casual riders"
@@ -697,30 +709,42 @@ def show_q3():
     color = alt.Color("rider:N", title="Rider", scale=alt.Scale(domain=order, range=[blue, orange]),
                       legend=alt.Legend(orient="bottom"))
 
-    week_chart = (
+    weekly = (
         alt.Chart(week).transform_filter(in_season)
         .transform_aggregate(trips="sum(trips)", dates="sum(dates)", groupby=["day", "rider"])
         .transform_calculate(average="datum.trips / datum.dates")
         .transform_joinaggregate(total="sum(average)", groupby=["rider"])
         .transform_calculate(share="datum.average / datum.total",
-                             value="show == 'Trips per day' ? datum.average : 100 * datum.share")
-        .mark_bar(cursor="pointer")
-        .encode(
-            x=alt.X("day:N", sort=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], title=None,
-                    axis=alt.Axis(labelAngle=0)),
-            xOffset=alt.XOffset("rider:N", sort=order),
-            y=alt.Y("value:Q", title="Trips per day, or % of week"),
-            color=color,
-            opacity=alt.condition({"test": selected}, alt.value(1), alt.value(0.25)),
-            tooltip=[alt.Tooltip("day:N", title="Day"), alt.Tooltip("rider:N", title="Rider"),
-                     alt.Tooltip("average:Q", title="Trips per day", format=",.0f"),
-                     alt.Tooltip("share:Q", title="Share of week", format=".1%")],
-        )
-        .add_params(picked)
-        .properties(width=430, height=360, title="Across the week")
+                             value="show == 'Trips per day' ? datum.average : 100 * datum.share",
+                             casual="datum.rider == 'Casual riders' ? datum.average : 0")
+        .transform_joinaggregate(top="max(value)", casual_trips="sum(casual)", day_trips="sum(average)", groupby=["day"])
+        .transform_calculate(casual_share="datum.casual_trips / datum.day_trips")
     )
+    fade = alt.condition({"test": selected}, alt.value(1), alt.value(0.25))
+    bars = weekly.mark_bar(cursor="pointer").encode(
+        x=alt.X("day:N", sort=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], title=None,
+                axis=alt.Axis(labelAngle=0, labelFontSize=13)),
+        xOffset=alt.XOffset("rider:N", sort=order),
+        y=alt.Y("value:Q", title="Trips per day, or % of week"),
+        color=color,
+        opacity=fade,
+        tooltip=[alt.Tooltip("day:N", title="Day"), alt.Tooltip("rider:N", title="Rider"),
+                 alt.Tooltip("average:Q", title="Trips per day", format=",.0f"),
+                 alt.Tooltip("share:Q", title="Share of week", format=".1%")],
+    ).add_params(picked)
+    # Annotation: casual riders' share of each day's trips.
+    notes = (
+        weekly.transform_filter("datum.rider == 'Casual riders'").mark_text(dy=-10, fontSize=12, fontWeight="bold", color="#ab4b20")
+        .encode(x=alt.X("day:N", sort=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]), y="top:Q",
+                text=alt.Text("casual_share:Q", format=".0%"), opacity=fade)
+    )
+    week_chart = alt.layer(bars, notes).properties(
+        width=560, height=400,
+        title=alt.TitleParams("Across the week", subtitle="Orange labels show the casual share of each day's trips",
+                              anchor="start", fontSize=16, subtitleFontSize=12, subtitleColor="#5b6f78"))
 
-    def box_plot(field, title):
+    def box_plot(field, title, unit):
+        digits = ".1f" if unit == "min" else ".2f"
         # Percentiles of the selected trips, one column per percentile.
         base = (
             alt.Chart(sample).transform_filter(in_season).transform_filter(selected)
@@ -728,7 +752,10 @@ def show_q3():
             .transform_quantile(field, probs=[0.05, 0.25, 0.5, 0.75, 0.95], groupby=["rider"], as_=["p", "v"])
             .transform_calculate(p="'p' + round(datum.p * 100)")
             .transform_pivot("p", value="v", groupby=["rider"])
-            .transform_calculate(label="'Median ' + format(datum.p50, '.2f')")
+            .transform_calculate(label="'Median ' + format(datum.p50, '.2f')",
+                                 member_median="datum.rider == 'Members' ? datum.p50 : null")
+            .transform_joinaggregate(member_p50="max(member_median)")
+            .transform_calculate(gap="(datum.p50 >= datum.member_p50 ? '+' : '\u2212') + format(abs(datum.p50 - datum.member_p50), '" + digits + "') + ' " + unit + " vs members'")
             .encode(x=alt.X("rider:N", sort=order, title=None, axis=alt.Axis(labelAngle=0, labelExpr="split(datum.label, ' ')[0]")))
         )
         tips = [alt.Tooltip("rider:N", title="Rider")] + [
@@ -740,11 +767,17 @@ def show_q3():
         box = base.mark_bar(size=40).encode(y="p25:Q", y2="p75:Q", color=color, tooltip=tips)
         median = base.mark_tick(color="white", size=40, thickness=3).encode(y="p50:Q", tooltip=tips)
         label = base.mark_text(dy=-9, color="#203943").encode(y="p95:Q", text="label:N")
-        return alt.layer(whisker, box, median, label).properties(width=190, height=360, title=title)
+        # Annotation: how far the casual median is from the member median.
+        gap = (base.transform_filter("datum.rider == 'Casual riders'")
+               .mark_text(dy=-26, fontSize=12, fontWeight="bold", color="#ab4b20").encode(y="p95:Q", text="gap:N"))
+        return alt.layer(whisker, box, median, label, gap).properties(
+            width=240, height=400,
+            title=alt.TitleParams(title, subtitle="Whiskers: 5th to 95th percentile", anchor="start",
+                                  fontSize=16, subtitleFontSize=12, subtitleColor="#5b6f78"))
 
     chart = (
-        alt.hconcat(week_chart, box_plot("minutes", "Duration (minutes)"),
-                    box_plot("miles", "Distance (miles)"), spacing=35)
+        alt.hconcat(week_chart, box_plot("minutes", "Duration (minutes)", "min"),
+                    box_plot("miles", "Distance (miles)", "mi"), spacing=55)
         .add_params(season, days, show)
         .resolve_scale(y="independent")
         .configure_view(stroke=None)
@@ -753,16 +786,29 @@ def show_q3():
     document = chart.to_html(inline=True, embed_options={"actions": False, "renderer": "svg"})
     # Put the controls above the charts.
     controls = """<style>
-      body { margin: 0; font: 13px system-ui, sans-serif; }
+      body { margin: 0; padding: 4px 10px; font: 14px system-ui, sans-serif; color: #314752; }
       #vis.vega-embed { display: flex; flex-direction: column-reverse; }
-      #vis .vega-bindings { display: flex; flex-wrap: wrap; gap: 24px; margin: 4px 5px 12px; }
+      #vis .vega-bindings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px;
+        margin: 0 0 22px; padding: 12px 18px; background: #f4f7f9; border: 1px solid #e1e8ec; border-radius: 10px; }
+      .vega-bind { display: flex; align-items: center; gap: 10px; }
+      .vega-bind-name { font-weight: 600; font-size: 13px; }
+      .vega-bind select { padding: 6px 14px; border: 1px solid #c8d4da; border-radius: 999px;
+        background: #fff; color: #314752; font-size: 13px; cursor: pointer; }
+      .vega-bind-radio { display: inline-flex; border: 1px solid #c8d4da; border-radius: 999px;
+        overflow: hidden; background: #fff; }
+      .vega-bind-radio label { margin: 0; padding: 6px 16px; font-size: 13px; cursor: pointer;
+        border-right: 1px solid #e1e8ec; }
+      .vega-bind-radio label:last-child { border-right: 0; }
+      .vega-bind-radio input { position: absolute; opacity: 0; pointer-events: none; }
+      .vega-bind-radio label:has(input:checked) { background: #2c3e50; color: #fff; }
+      .vega-bind-radio label:has(input:focus-visible) { outline: 2px solid #2469a5; outline-offset: -2px; }
     </style>"""
     # Use the last </head>. The bundled chart library also contains that text.
     head, tag, body = document.rpartition("</head>")
     document = head + controls + tag + body
     display(HTML(
         f'<iframe title="Members and casual riders" srcdoc="{escape(document, quote=True)}" '
-        'style="width:100%;height:560px;border:0"></iframe>'
+        'style="width:100%;height:650px;border:0"></iframe>'
     ))
 
 
